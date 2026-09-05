@@ -1,4 +1,6 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from telegram_bot.database import Database
 
@@ -10,6 +12,15 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self) -> None:
         await self.database.close()
+
+    async def test_persistent_database_path_creates_missing_parent_directories(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            path = Path(temporary_directory) / "mounted" / "persistent" / "quiz.db"
+            database = Database(str(path))
+            await database.connect()
+            await database.close()
+
+            self.assertTrue(path.is_file())
 
     async def test_user_registration_and_word_set_import_persist(self) -> None:
         await self.database.upsert_user(

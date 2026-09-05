@@ -1,5 +1,23 @@
 # Checkpoint Changelog
 
+## 2026-09-05 12:00 UTC
+
+- **Requested:** Prepare the existing bot for portable 24/7 hosting without changing quiz
+  behavior, XP, progression, UI, users, or stored data.
+- **Changed:**
+  - Added `DB_PATH` configuration with the unchanged default `data/quiz_bot.db`.
+  - Kept `BOT_DATABASE_PATH` as a compatibility fallback for existing environments.
+  - Confirmed `Database.connect()` creates missing parent directories for mounted paths.
+  - Documented `/data/quiz_bot.db` on a persistent volume for production hosting.
+  - Kept the existing production command: `uv run python -m telegram_bot`.
+  - Added focused configuration and persistent-path tests.
+- **Not changed:** SQLite schema/data, long polling, quiz behavior, XP, levels, ranks, UI,
+  Replit secrets, or deployment settings. No Docker files were added and nothing was deployed.
+- **Tested:**
+  - `uv run python -m compileall -q telegram_bot tests` — passed.
+  - Focused startup/database/progression/UI/leaderboard tests — 60 passed.
+  - `data/quiz_bot.db` was checked read-only before and after testing.
+
 ## 2026-09-05 11:56 UTC
 
 - **Requested:** Verify the progression rebalance did not break persisted XP accounting,

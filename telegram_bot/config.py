@@ -4,6 +4,9 @@ from dataclasses import dataclass
 import os
 
 
+DEFAULT_DATABASE_PATH = "data/quiz_bot.db"
+
+
 @dataclass(frozen=True)
 class Settings:
     """Runtime settings required by the bot."""
@@ -36,5 +39,9 @@ class Settings:
         return cls(
             bot_token=bot_token,
             admin_id=admin_id,
-            database_path=os.getenv("BOT_DATABASE_PATH", "data/quiz_bot.db"),
+            database_path=(
+                os.getenv("DB_PATH")
+                or os.getenv("BOT_DATABASE_PATH")
+                or DEFAULT_DATABASE_PATH
+            ),
         )

@@ -51,7 +51,8 @@ The bot uses long polling, so it must remain running to receive Telegram updates
   updates.
 
 SQLite is stored at `data/quiz_bot.db` by default and survives bot process restarts. Set
-`BOT_DATABASE_PATH` to use a different path.
+`DB_PATH` to use a different path, such as `/data/quiz_bot.db` on a host with a persistent
+`/data` volume. The bot creates missing parent directories for the configured path.
 
 ## Project structure
 

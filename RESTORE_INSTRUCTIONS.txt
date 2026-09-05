@@ -1,7 +1,7 @@
 PS-12 English Trainer — Restore Guide
 =====================================
 
-Current checkpoint state (2026-09-05 11:56 UTC)
+Current checkpoint state (2026-09-05 12:00 UTC)
 ------------------------------------------------
 
 - The imported project remains a Python 3.13 `uv` project using aiogram 3 and SQLite.
@@ -27,6 +27,16 @@ Current checkpoint state (2026-09-05 11:56 UTC)
 
 - Required Replit Secrets are `BOT_TOKEN` and numeric `ADMIN_ID`. Never place their values
   in source, this guide, the ZIP, or chat.
+- Production (outside Replit):
+
+      DB_PATH=/data/quiz_bot.db
+      BOT_TOKEN=...
+      ADMIN_ID=...
+
+  Mount `/data` as a persistent volume. The default remains `data/quiz_bot.db` when
+  `DB_PATH` is unset, so Replit development continues using the existing database path.
+  The current bot does not require `SESSION_SECRET`; if a future host adds a component
+  that requires it, provide it through the environment only.
 - After the current backup was verified, the `PS-12 English Trainer` workflow was restarted
   successfully. A stale Telegram callback can be rejected as “query is too old” without
   stopping polling; only one active poller should run.
@@ -62,7 +72,7 @@ replace it; it contains users, word sets, words, XP, streaks, and progress.
 Use only the lightweight checks needed for the current UI/progression changes:
 
     uv run python -m compileall -q telegram_bot tests
-    uv run --with pytest pytest -q tests/test_quiz.py tests/test_database.py tests/test_ui_copy.py tests/test_achievements.py tests/test_handlers.py::HandlerSmokeTests::test_ranking_handler_shows_current_position_and_top_ten tests/test_handlers.py::HandlerSmokeTests::test_ranking_text_handles_ties_and_missing_names tests/test_handlers.py::HandlerSmokeTests::test_ranking_text_handles_empty_leaderboard
+    uv run --with pytest pytest -q tests/test_config.py tests/test_quiz.py tests/test_database.py tests/test_ui_copy.py tests/test_achievements.py tests/test_handlers.py::HandlerSmokeTests::test_ranking_handler_shows_current_position_and_top_ten tests/test_handlers.py::HandlerSmokeTests::test_ranking_text_handles_ties_and_missing_names tests/test_handlers.py::HandlerSmokeTests::test_ranking_text_handles_empty_leaderboard
 
 6. Start the bot
 ----------------
@@ -79,7 +89,7 @@ Expected logs include:
     Start polling
     Run polling for bot
 
-The current checkpoint was verified with 57 focused tests. Do not run a full audit,
+The current checkpoint was verified with 60 focused tests. Do not run a full audit,
 dispatcher replay, heavy end-to-end test, or exhaustive suite for this UI checkpoint.
 
 Only one process may poll with the same Telegram bot token at a time.
