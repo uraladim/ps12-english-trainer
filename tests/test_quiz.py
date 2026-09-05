@@ -18,10 +18,14 @@ from telegram_bot.handlers.quiz import _answer_feedback, _show_next_question
 from telegram_bot.handlers.menu import profile_text
 from telegram_bot.database import Database
 from telegram_bot.progress import (
+    MAX_LEVEL,
     level_for_xp,
     level_progress_bar,
+    level_progress_label,
     level_progress_percent,
+    rank_for_level,
     streak_milestone_message,
+    threshold_for_level,
     xp_to_next_level,
 )
 from telegram_bot.quiz import (
@@ -186,16 +190,67 @@ class QuizEngineTests(unittest.TestCase):
 
 
 class ProgressTests(unittest.TestCase):
-    def test_level_boundaries_are_derived_from_xp(self) -> None:
+    def test_level_boundaries_use_deterministic_progressive_thresholds(self) -> None:
+        self.assertEqual(threshold_for_level(1), 0)
+        self.assertEqual(threshold_for_level(2), 100)
+        self.assertEqual(threshold_for_level(3), 250)
+        self.assertEqual(threshold_for_level(4), 450)
+        self.assertEqual(threshold_for_level(5), 700)
+        self.assertEqual(threshold_for_level(10), 2700)
+        self.assertEqual(threshold_for_level(20), 13200)
+        self.assertEqual(threshold_for_level(30), 33700)
+        self.assertEqual(threshold_for_level(40), 64200)
+        self.assertEqual(threshold_for_level(50), 105000)
         self.assertEqual(level_for_xp(0), 1)
-        self.assertEqual(level_for_xp(99), 1)
         self.assertEqual(level_for_xp(100), 2)
-        self.assertEqual(level_for_xp(199), 2)
-        self.assertEqual(level_for_xp(200), 3)
+        self.assertEqual(level_for_xp(249), 2)
+        self.assertEqual(level_for_xp(250), 3)
+        self.assertEqual(level_for_xp(105000), MAX_LEVEL)
+        self.assertEqual(level_for_xp(250000), MAX_LEVEL)
 
         self.assertEqual(xp_to_next_level(0), 100)
-        self.assertEqual(xp_to_next_level(99), 1)
-        self.assertEqual(xp_to_next_level(100), 100)
+        self.assertEqual(xp_to_next_level(212), 38)
+        self.assertEqual(xp_to_next_level(249), 1)
+        self.assertEqual(xp_to_next_level(250), 200)
+        self.assertEqual(xp_to_next_level(105000), 0)
+        self.assertEqual(xp_to_next_level(250000), 0)
+
+    def test_rank_boundaries_follow_the_new_level_ranges(self) -> None:
+        expected = {
+            1: ("🌱", "Новачок"),
+            4: ("🌱", "Новачок"),
+            5: ("📖", "Учень"),
+            9: ("📖", "Учень"),
+            10: ("✏️", "Практик"),
+            15: ("🧠", "Знавець"),
+            20: ("🎓", "Експерт"),
+            30: ("💎", "Майстер"),
+            40: ("👑", "Профі"),
+            49: ("👑", "Профі"),
+            50: ("🏆", "Легенда"),
+            51: ("🏆", "Легенда"),
+        }
+        for level, rank in expected.items():
+            self.assertEqual(rank_for_level(level), rank)
+
+    def test_progress_uses_real_interval_and_max_level_label(self) -> None:
+        for total_xp, expected_percent in (
+            (0, 0),
+            (99, 99),
+            (100, 0),
+            (175, 50),
+            (212, 74),
+            (249, 99),
+            (250, 0),
+            (105000, 100),
+            (105001, 100),
+        ):
+            self.assertEqual(level_progress_percent(total_xp), expected_percent)
+            bar = level_progress_bar(total_xp)
+            self.assertEqual(len(bar), 10)
+            self.assertEqual(bar.count("█") + bar.count("░"), 10)
+        self.assertEqual(level_progress_label(212), "↗️ До рівня 3: 38 XP")
+        self.assertEqual(level_progress_label(105000), "🏆 Максимальний рівень!")
 
     def test_profile_shows_persisted_progress_without_fabrication(self) -> None:
         text = profile_text(
@@ -214,27 +269,13 @@ class ProgressTests(unittest.TestCase):
         self.assertIn("👤 <b>Student</b>", text)
         self.assertIn("⭐ Рівень 2 · 🌱 Новачок", text)
         self.assertIn("✨ 109 XP", text)
-        self.assertIn("До рівня 3: 91 XP", text)
+        self.assertIn("До рівня 3: 141 XP", text)
         self.assertIn("🔥 Поточна серія: 3", text)
         self.assertIn("🏆 Рекорд: 5", text)
         self.assertIn("📚 Вивчено слів: 4", text)
         self.assertIn("🎯 Відповідей: 10", text)
         self.assertIn("✅ Правильних: 8", text)
         self.assertIn("📊 Точність: 80.0%", text)
-
-    def test_level_progress_bar_uses_ten_segments_and_current_level_percent(self) -> None:
-        for total_xp, expected_percent in (
-            (0, 0),
-            (45, 45),
-            (99, 99),
-            (100, 0),
-            (145, 45),
-            (200, 0),
-        ):
-            self.assertEqual(level_progress_percent(total_xp), expected_percent)
-            bar = level_progress_bar(total_xp)
-            self.assertEqual(len(bar), 10)
-            self.assertEqual(bar.count("█") + bar.count("░"), 10)
 
     def test_streak_milestone_feedback_messages(self) -> None:
         self.assertEqual(streak_milestone_message(3), "🔥 Серія: 3!")
@@ -643,7 +684,7 @@ class QuizSessionTests(unittest.IsolatedAsyncioTestCase):
         await self.database.connection.execute(
             """
             UPDATE users
-            SET total_xp = 190, correct_answers = 19,
+            SET total_xp = 690, correct_answers = 19,
                 current_streak = 0, best_streak = 0
             WHERE telegram_id = 1001
             """
@@ -657,10 +698,10 @@ class QuizSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(feedback.count("Новий ранг:"), 1)
         self.assertEqual(feedback.count("🎉 <b>НОВИЙ РІВЕНЬ!</b>"), 1)
         self.assertNotIn("🎖 <b>НОВИЙ РАНГ!</b>", feedback)
-        self.assertIn("⭐ Рівень <b>3</b>", feedback)
+        self.assertIn("⭐ Рівень <b>5</b>", feedback)
         self.assertIn("📖 Новий ранг: Учень", feedback)
-        self.assertIn("✨ 200 XP подолано!", feedback)
-        self.assertIn("🚀 Наступна ціль — Рівень 4", feedback)
+        self.assertIn("✨ 700 XP подолано!", feedback)
+        self.assertIn("🚀 Наступна ціль — Рівень 6", feedback)
 
     async def test_streak_milestone_is_appended_only_at_three(self) -> None:
         state, message, _ = await self._answer_current_text_question(
@@ -766,11 +807,11 @@ class QuizSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("✨ Зароблено: <b>+35 XP</b>", target.responses[0][0])
         self.assertIn("💔 Втрачено: <b>−3 XP</b>", target.responses[0][0])
         self.assertIn("⚡ Результат: <b>+32 XP</b>", target.responses[0][0])
-        self.assertIn("⭐ Рівень <b>3</b>", target.responses[0][0])
-        self.assertIn("📖 Учень", target.responses[0][0])
+        self.assertIn("⭐ Рівень <b>2</b>", target.responses[0][0])
+        self.assertIn("🌱 Новачок", target.responses[0][0])
         self.assertIn("✨ 242 XP", target.responses[0][0])
-        self.assertIn("████░░░░░░ 42%", target.responses[0][0])
-        self.assertIn("До рівня 4: <b>58 XP</b>", target.responses[0][0])
+        self.assertIn("█████████░ 94%", target.responses[0][0])
+        self.assertIn("До рівня 3: <b>8 XP</b>", target.responses[0][0])
         finish_labels = [
             button.text
             for row in target.responses[0][1].inline_keyboard

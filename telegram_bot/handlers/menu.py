@@ -12,11 +12,12 @@ from telegram_bot.database import Database
 from telegram_bot.navigation import clear_quiz_setup
 from telegram_bot.keyboards import main_menu_keyboard
 from telegram_bot.progress import (
+    MAX_LEVEL,
     level_for_xp,
     level_progress_bar,
+    level_progress_label,
     level_progress_percent,
     rank_for_level,
-    xp_to_next_level,
 )
 from telegram_bot.ui import present_ui
 
@@ -43,7 +44,6 @@ def profile_text(user: dict[str, object], learned_words: int = 0) -> str:
     total_xp = int(user["total_xp"])
     level = level_for_xp(total_xp)
     rank_icon, rank_name = rank_for_level(level)
-    next_level = level + 1
     achievements = unlocked_achievements(user, learned_words)
     text = (
         f"👤 <b>{_display_name(user)}</b>\n\n"
@@ -51,7 +51,7 @@ def profile_text(user: dict[str, object], learned_words: int = 0) -> str:
         f"✨ {total_xp} XP\n"
         f"{level_progress_bar(total_xp)} "
         f"{level_progress_percent(total_xp)}%\n"
-        f"↗️ До рівня {next_level}: {xp_to_next_level(total_xp)} XP\n\n"
+        f"{level_progress_label(total_xp)}\n\n"
         f"🔥 Поточна серія: {int(user['current_streak'])}\n"
         f"🏆 Рекорд: {int(user['best_streak'])}\n\n"
         f"📚 Вивчено слів: {int(learned_words)}\n"
@@ -122,6 +122,11 @@ def ranking_text(
                         f"👤 Ви: #{current_position}",
                         f"✨ {current_xp} XP · ⭐ Рівень {current_level}",
                         f"{current_rank_icon} {current_rank_name}",
+                        *(
+                            [level_progress_label(current_xp)]
+                            if current_level >= MAX_LEVEL
+                            else []
+                        ),
                     ]
                 )
             )

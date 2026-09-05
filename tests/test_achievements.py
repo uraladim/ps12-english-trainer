@@ -69,21 +69,20 @@ class AchievementTests(unittest.TestCase):
     def test_rank_boundaries_are_derived_from_level(self) -> None:
         expected = {
             1: ("🌱", "Новачок"),
-            2: ("🌱", "Новачок"),
-            3: ("📖", "Учень"),
-            5: ("🔎", "Дослідник"),
-            8: ("🎯", "Практик"),
-            11: ("🧠", "Знавець"),
-            16: ("🥇", "Експерт"),
-            21: ("💎", "Майстер"),
-            31: ("🔥", "Профі"),
-            41: ("👑", "Еліта"),
+            4: ("🌱", "Новачок"),
+            5: ("📖", "Учень"),
+            10: ("✏️", "Практик"),
+            15: ("🧠", "Знавець"),
+            20: ("🎓", "Експерт"),
+            30: ("💎", "Майстер"),
+            40: ("👑", "Профі"),
+            50: ("🏆", "Легенда"),
             51: ("🏆", "Легенда"),
             100: ("🏆", "Легенда"),
         }
         for level, rank in expected.items():
             self.assertEqual(rank_for_level(level), rank)
-        self.assertEqual(rank_for_xp(200), ("📖", "Учень"))
+        self.assertEqual(rank_for_xp(200), ("🌱", "Новачок"))
 
     def test_ranking_includes_level_and_rank(self) -> None:
         text = ranking_text(
@@ -93,13 +92,13 @@ class AchievementTests(unittest.TestCase):
                     "first_name": "Student",
                     "last_name": None,
                     "username": None,
-                    "total_xp": 200,
+                    "total_xp": 250,
                 }
             ],
             current_user_id=1,
         )
 
         self.assertIn(
-            "1. Student (Ви) — 200 XP • ⭐ 3 • 📖 Учень",
+            "🥇 Student (Ви) — 250 XP • 🌱 Новачок",
             text,
         )

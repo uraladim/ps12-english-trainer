@@ -29,13 +29,14 @@ from telegram_bot.handlers.sets import _render_set_list
 from telegram_bot.keyboards import main_menu_keyboard
 from telegram_bot.navigation import QUIZ_SETUP_STATE_NAMES
 from telegram_bot.progress import (
-    XP_PER_LEVEL,
+    MAX_LEVEL,
     level_for_xp,
     level_progress_bar,
+    level_progress_label,
     level_progress_percent,
     rank_for_level,
     streak_milestone_message,
-    xp_to_next_level,
+    threshold_for_level,
 )
 from telegram_bot.ui import present_ui
 from telegram_bot.quiz import (
@@ -650,7 +651,7 @@ async def _finish_quiz(target: Message | CallbackQuery, state: FSMContext) -> No
         f"✨ {total_xp} XP\n"
         f"{level_progress_bar(total_xp)} "
         f"{level_progress_percent(total_xp)}%\n"
-        f"↗️ До рівня {finish_level + 1}: <b>{xp_to_next_level(total_xp)} XP</b>"
+        f"{level_progress_label(total_xp, bold_remaining=True)}"
     )
     await present_ui(
         target,
@@ -794,7 +795,7 @@ async def _answer_feedback(
         )
         previous_rank = rank_for_level(previous_level)
         rank_up = previous_rank != (current_rank_icon, current_rank_name)
-        threshold_xp = (current_level - 1) * XP_PER_LEVEL
+        threshold_xp = threshold_for_level(current_level)
         feedback += (
             "\n\n🎉 <b>НОВИЙ РІВЕНЬ!</b>\n"
             f"⭐ Рівень <b>{current_level}</b>\n"
@@ -804,7 +805,11 @@ async def _answer_feedback(
                 else ""
             )
             + f"✨ {threshold_xp} XP подолано!\n"
-            f"🚀 Наступна ціль — Рівень {current_level + 1}"
+            + (
+                "🏆 Максимальний рівень!"
+                if current_level >= MAX_LEVEL
+                else f"🚀 Наступна ціль — Рівень {current_level + 1}"
+            )
         )
     markup = _next_keyboard(question_index)
     await state.update_data(current_feedback_text=feedback)

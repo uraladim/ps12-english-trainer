@@ -1,5 +1,33 @@
 # Checkpoint Changelog
 
+## 2026-09-05 11:41 UTC
+
+- **Requested:** Rebalance only the derived level/rank progression without changing stored XP, quiz scoring, database schema, or existing user data.
+- **Changed:**
+  - Added one deterministic 50-level threshold table: levels 1–5 are `0/100/250/450/700` XP, level 10 is `2700`, level 20 is `13200`, level 30 is `33700`, level 40 is `64200`, and level 50 is `105000`.
+  - Capped derived levels at 50 while allowing XP above `105000` to remain unchanged.
+  - Updated ranks to the requested level bands and icons, including `🏆 Легенда` at level 50.
+  - Changed progress percentage, ten-segment bar, and XP remaining to use the actual interval between adjacent thresholds.
+  - Added `🏆 Максимальний рівень!` to shared max-level displays and level-up feedback.
+  - Kept the combined level/rank notification behavior without duplicate rank blocks.
+  - Preserved `+10`, `+5`, `−3`, the XP floor of zero, streaks, achievements, quiz behavior, and database schema.
+- **Files changed:**
+  - `telegram_bot/progress.py`
+  - `telegram_bot/handlers/menu.py`
+  - `telegram_bot/handlers/quiz.py`
+  - `tests/test_quiz.py`
+  - `tests/test_achievements.py`
+  - `tests/test_ui_copy.py`
+  - `CHANGELOG_CHECKPOINT.md`
+  - `RESTORE_INSTRUCTIONS.txt`
+  - `ps12_bot_CHECKPOINT.zip`
+- **Tested:**
+  - `uv run python -m compileall -q telegram_bot tests` — passed.
+  - `uv run --with pytest pytest -q tests/test_quiz.py tests/test_ui_copy.py tests/test_achievements.py` — 46 passed.
+  - No full audit, E2E, dispatcher replay, or exhaustive suite was run.
+- **Database status:** `data/quiz_bot.db` was not reset, migrated, converted, or overwritten. The current file was retained as found, including newer user progress than the prior archive; final backup snapshot SHA-256: `df500fa2d99049a9c759b6f5611c039de0b250282561691b72ee35fada55665e`.
+- **Polling status:** The configured `PS-12 English Trainer` workflow was restarted after backup verification and logs `Start polling` plus `Run polling for bot`. The log also contains a few rejected pre-existing stale callback queries; polling remains running.
+
 ## 2026-09-05 11:19 UTC
 
 - **Requested:** Finish the interrupted Phase 4.3.3 notification fix, clean up live quiz UI wording/message lifecycle, and preserve the existing scoring, streak, achievements, schema, and user data.

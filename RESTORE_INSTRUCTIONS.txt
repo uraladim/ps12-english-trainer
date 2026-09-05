@@ -1,21 +1,30 @@
 PS-12 English Trainer — Restore Guide
 =====================================
 
-Current checkpoint state (2026-09-05 11:19 UTC)
+Current checkpoint state (2026-09-05 11:41 UTC)
 ------------------------------------------------
 
 - The imported project remains a Python 3.13 `uv` project using aiogram 3 and SQLite.
 - The preserved database is `data/quiz_bot.db`; do not reset, recreate, migrate, replace,
   or delete it.
-- Phase 4.3.3 notification/UI cleanup is included in `ps12_bot_CHECKPOINT.zip`.
-- Active quiz finish callback data remains `quiz:cancel`; only its visible label changed to
-  `❌ Завершити`.
+- The current backup includes the existing database as found, including all current users,
+  total XP, streaks, word sets, and answer progress.
+- The 50-level progression uses thresholds `0/100/250/450/700` for levels 1–5,
+  `2700/13200/33700/64200/105000` for levels 10/20/30/40/50, and caps the derived
+  level at 50 while retaining XP above 105000.
+- Ranks are `1–4 Новачок`, `5–9 Учень`, `10–14 Практик`, `15–19 Знавець`,
+  `20–29 Експерт`, `30–39 Майстер`, `40–49 Профі`, and `50 Легенда`.
+- Level progress and XP remaining use the real interval between adjacent level thresholds.
+  Level 50 shows `🏆 Максимальний рівень!`.
 - The exact Replit workflow is `PS-12 English Trainer` and its exact command is:
 
       uv run python -m telegram_bot
 
 - Required Replit Secrets are `BOT_TOKEN` and numeric `ADMIN_ID`. Never place their values
   in source, this guide, the ZIP, or chat.
+- After the current backup was verified, the `PS-12 English Trainer` workflow was restarted
+  successfully. A stale Telegram callback can be rejected as “query is too old” without
+  stopping polling; only one active poller should run.
 
 1. Import
 ---------
@@ -48,7 +57,7 @@ replace it; it contains users, word sets, words, XP, streaks, and progress.
 Use only the lightweight checks needed for the current UI/progression changes:
 
     uv run python -m compileall -q telegram_bot tests
-    uv run --with pytest pytest -q tests/test_quiz.py tests/test_ui.py tests/test_ui_copy.py
+    uv run --with pytest pytest -q tests/test_quiz.py tests/test_ui_copy.py tests/test_achievements.py
 
 6. Start the bot
 ----------------
@@ -65,7 +74,7 @@ Expected logs include:
     Start polling
     Run polling for bot
 
-The current checkpoint was verified with 43 focused tests. Do not run a full audit,
+The current checkpoint was verified with 46 focused tests. Do not run a full audit,
 dispatcher replay, heavy end-to-end test, or exhaustive suite for this UI checkpoint.
 
 Only one process may poll with the same Telegram bot token at a time.

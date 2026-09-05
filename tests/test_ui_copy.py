@@ -45,7 +45,7 @@ class UiCopyTests(unittest.TestCase):
         self.assertIn("✨ 109 XP", text)
         progress_line = text.splitlines()[4]
         self.assertEqual(len(progress_line.split()[0]), 10)
-        self.assertIn("↗️ До рівня 3: 91 XP", text)
+        self.assertIn("↗️ До рівня 3: 141 XP", text)
         self.assertIn("🔥 Поточна серія: 3", text)
         self.assertIn("🏆 Рекорд: 5", text)
         self.assertIn("📚 Вивчено слів: 4", text)
