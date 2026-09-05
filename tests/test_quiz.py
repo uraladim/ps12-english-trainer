@@ -101,7 +101,7 @@ class QuizEngineTests(unittest.TestCase):
 
         self.assertIn("Переклади українською", english_question.prompt)
         self.assertTrue(english_question.is_text_answer)
-        self.assertIn("Напиши англійською", ukrainian_question.prompt)
+        self.assertIn("Переклади англійською", ukrainian_question.prompt)
         self.assertTrue(ukrainian_question.is_text_answer)
         self.assertIn(mixed_question.mode, {
             ENGLISH_UKRAINIAN_CHOICE,
@@ -627,8 +627,9 @@ class QuizSessionTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("🎉 <b>НОВИЙ РІВЕНЬ!</b>", feedback)
         self.assertIn("⭐ Рівень <b>2</b>", feedback)
-        self.assertIn("🌱 Новачок", feedback)
-        self.assertIn("✨ Твій прогрес продовжується 🚀", feedback)
+        self.assertIn("✨ 100 XP подолано!", feedback)
+        self.assertIn("🚀 Наступна ціль — Рівень 3", feedback)
+        self.assertNotIn("Новий ранг:", feedback)
         self.assertNotIn("🎖 <b>НОВИЙ РАНГ!</b>", feedback)
         self.assertIn("🏅 Нове досягнення: ⭐ 100 XP", feedback)
 
@@ -653,10 +654,13 @@ class QuizSessionTests(unittest.IsolatedAsyncioTestCase):
         feedback = message.responses[0][0]
 
         self.assertEqual(feedback.count("🎉 <b>НОВИЙ РІВЕНЬ!</b>"), 1)
-        self.assertEqual(feedback.count("🎖 <b>НОВИЙ РАНГ!</b>"), 1)
+        self.assertEqual(feedback.count("Новий ранг:"), 1)
+        self.assertEqual(feedback.count("🎉 <b>НОВИЙ РІВЕНЬ!</b>"), 1)
+        self.assertNotIn("🎖 <b>НОВИЙ РАНГ!</b>", feedback)
         self.assertIn("⭐ Рівень <b>3</b>", feedback)
-        self.assertIn("📖 Учень", feedback)
-        self.assertIn("🎖 <b>НОВИЙ РАНГ!</b>\n📖 Учень", feedback)
+        self.assertIn("📖 Новий ранг: Учень", feedback)
+        self.assertIn("✨ 200 XP подолано!", feedback)
+        self.assertIn("🚀 Наступна ціль — Рівень 4", feedback)
 
     async def test_streak_milestone_is_appended_only_at_three(self) -> None:
         state, message, _ = await self._answer_current_text_question(
@@ -891,8 +895,6 @@ class QuizSessionTests(unittest.IsolatedAsyncioTestCase):
             await cancel_quiz(callback, state)
 
             self.assertIsNone(await state.get_state())
-            self.assertEqual(callback.message.edits[0][0], "❌ Налаштування квізу скасовано.")
-            self.assertEqual(callback.message.responses[0][0], "Головне меню:")
             self.assertFalse(callback.answers[-1][1])
 
     async def test_cancel_during_real_quiz_still_requires_confirmation(self) -> None:

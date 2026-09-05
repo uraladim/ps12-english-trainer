@@ -1,5 +1,30 @@
 # Checkpoint Changelog
 
+## 2026-09-05 11:19 UTC
+
+- **Requested:** Finish the interrupted Phase 4.3.3 notification fix, clean up live quiz UI wording/message lifecycle, and preserve the existing scoring, streak, achievements, schema, and user data.
+- **Completed:**
+  - Combined simultaneous level/rank changes into one `🎉 НОВИЙ РІВЕНЬ!` block with the new rank, threshold XP, and next-level target.
+  - Suppressed rank text when a level changes without a rank change; removed the former duplicate `🎖 НОВИЙ РАНГ!` block.
+  - Standardized both typed and multiple-choice question directions to `Переклади українською` / `Переклади англійською`.
+  - Shortened active-question finish buttons to `❌ Завершити` while preserving `quiz:cancel`.
+  - Routed feedback and next-question rendering through the existing safe single-screen presenter and preserved replacement message IDs after edit failures.
+  - Kept typed-answer and multiple-choice handling, XP deltas, floor, streaks, achievements, rank thresholds, and database schema unchanged.
+- **Files changed:**
+  - `telegram_bot/handlers/quiz.py`
+  - `telegram_bot/quiz.py`
+  - `tests/test_quiz.py`
+  - `tests/test_ui_copy.py`
+  - `CHANGELOG_CHECKPOINT.md`
+  - `RESTORE_INSTRUCTIONS.txt`
+  - `ps12_bot_CHECKPOINT.zip`
+- **Tested:**
+  - `uv run python -m compileall -q telegram_bot tests` — passed.
+  - `uv run --with pytest pytest -q tests/test_quiz.py tests/test_ui.py tests/test_ui_copy.py` — 43 passed.
+  - No full audit, dispatcher replay, heavy end-to-end test, or exhaustive suite was run.
+- **Current database status:** `data/quiz_bot.db` was preserved without reset, recreation, migration, or writes; SHA-256 before polling restart: `a007540b941161a43f96e1f7529a111ff6c5214744fc97cc49cae2b00a9be3eb`.
+- **Polling status:** The configured `PS-12 English Trainer` workflow is running and logs both `Start polling` and `Run polling for bot`.
+
 ## 2026-09-05 10:53 UTC
 
 - **Requested:** Implement Phase 4.3.2 XP penalties and focused profile, completion, and level-up presentation polish without changing the SQLite schema or existing user data.

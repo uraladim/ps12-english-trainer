@@ -1,6 +1,22 @@
 PS-12 English Trainer — Restore Guide
 =====================================
 
+Current checkpoint state (2026-09-05 11:19 UTC)
+------------------------------------------------
+
+- The imported project remains a Python 3.13 `uv` project using aiogram 3 and SQLite.
+- The preserved database is `data/quiz_bot.db`; do not reset, recreate, migrate, replace,
+  or delete it.
+- Phase 4.3.3 notification/UI cleanup is included in `ps12_bot_CHECKPOINT.zip`.
+- Active quiz finish callback data remains `quiz:cancel`; only its visible label changed to
+  `❌ Завершити`.
+- The exact Replit workflow is `PS-12 English Trainer` and its exact command is:
+
+      uv run python -m telegram_bot
+
+- Required Replit Secrets are `BOT_TOKEN` and numeric `ADMIN_ID`. Never place their values
+  in source, this guide, the ZIP, or chat.
+
 1. Import
 ---------
 Import `ps12_bot_CHECKPOINT.zip` into a new Replit project. Make sure the archive
@@ -29,10 +45,10 @@ replace it; it contains users, word sets, words, XP, streaks, and progress.
 
 5. Run lightweight checks
 -------------------------
-Use only the lightweight checks needed for UI changes:
+Use only the lightweight checks needed for the current UI/progression changes:
 
     uv run python -m compileall -q telegram_bot tests
-    uv run --with pytest pytest -q tests/test_quiz.py tests/test_ui_copy.py
+    uv run --with pytest pytest -q tests/test_quiz.py tests/test_ui.py tests/test_ui_copy.py
 
 6. Start the bot
 ----------------
@@ -48,6 +64,9 @@ Expected logs include:
 
     Start polling
     Run polling for bot
+
+The current checkpoint was verified with 43 focused tests. Do not run a full audit,
+dispatcher replay, heavy end-to-end test, or exhaustive suite for this UI checkpoint.
 
 Only one process may poll with the same Telegram bot token at a time.
 

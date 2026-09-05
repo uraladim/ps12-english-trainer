@@ -6,10 +6,15 @@ from telegram_bot.handlers.quiz import (
     _finish_keyboard,
     _length_keyboard,
     _mode_keyboard,
+    _next_keyboard,
+    _question_markup,
     _set_selection_keyboard,
 )
 from telegram_bot.keyboards import admin_menu_keyboard
-from telegram_bot.quiz import UKRAINIAN_ENGLISH_CHOICE
+from telegram_bot.quiz import (
+    ENGLISH_UKRAINIAN_CHOICE,
+    UKRAINIAN_ENGLISH_CHOICE,
+)
 
 
 def inline_labels(markup) -> list[str]:
@@ -96,6 +101,24 @@ class UiCopyTests(unittest.TestCase):
                 "❌ Скасувати",
             ],
         )
+        next_markup = _next_keyboard(0)
+        question_markup = _question_markup(
+            type("Question", (), {"options": ["answer"]})(),
+            0,
+            1,
+        )
+        self.assertIn("❌ Завершити", inline_labels(next_markup))
+        self.assertIn("❌ Завершити", inline_labels(question_markup))
+        self.assertNotIn("❌ Завершити квіз", inline_labels(next_markup))
+        self.assertNotIn("❌ Завершити квіз", inline_labels(question_markup))
+        self.assertEqual(
+            [
+                button.callback_data
+                for row in next_markup.inline_keyboard
+                for button in row
+            ][-1],
+            "quiz:cancel",
+        )
         self.assertEqual(
             [
                 button.callback_data
@@ -123,7 +146,7 @@ class UiCopyTests(unittest.TestCase):
         )
 
         self.assertIn("🧠 <b>Питання 1/5</b>", text)
-        self.assertIn("🇺🇦 Що означає:", text)
+        self.assertIn("🇺🇦 Переклади англійською:", text)
         self.assertIn("<b>оса</b>", text)
 
         english_text = _format_question_text(
@@ -132,4 +155,4 @@ class UiCopyTests(unittest.TestCase):
             {"english": "wasp", "ukrainian": "оса"},
             "english_ukrainian_choice",
         )
-        self.assertIn("🇬🇧 What does this mean:", english_text)
+        self.assertIn("🇬🇧 Переклади українською:", english_text)

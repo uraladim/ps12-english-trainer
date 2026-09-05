@@ -29,6 +29,7 @@ from telegram_bot.handlers.sets import _render_set_list
 from telegram_bot.keyboards import main_menu_keyboard
 from telegram_bot.navigation import QUIZ_SETUP_STATE_NAMES
 from telegram_bot.progress import (
+    XP_PER_LEVEL,
     level_for_xp,
     level_progress_bar,
     level_progress_percent,
@@ -129,7 +130,7 @@ def _next_keyboard(question_index: int, has_more: bool = True):
         text="➡️ Наступне питання",
         callback_data=f"quiz:next:{question_index}",
     )
-    builder.button(text="❌ Завершити квіз", callback_data="quiz:cancel")
+    builder.button(text="❌ Завершити", callback_data="quiz:cancel")
     builder.adjust(1)
     return builder.as_markup()
 
@@ -174,13 +175,13 @@ def _format_question_text(
         label = "🇬🇧 Переклади українською:"
         clue = str(word["english"])
     elif mode == UKRAINIAN_ENGLISH_TEXT:
-        label = "🇺🇦 Напиши англійською:"
+        label = "🇺🇦 Переклади англійською:"
         clue = str(word["ukrainian"])
     elif mode == ENGLISH_UKRAINIAN_CHOICE:
-        label = "🇬🇧 What does this mean:"
+        label = "🇬🇧 Переклади українською:"
         clue = str(word["english"])
     else:
-        label = "🇺🇦 Що означає:"
+        label = "🇺🇦 Переклади англійською:"
         clue = str(word["ukrainian"])
     return (
         f"🧠 <b>Питання {question_index + 1}/{total_questions}</b>\n\n"
@@ -243,7 +244,9 @@ async def _show_set_selection(
 
 
 @router.message(StateFilter(*ACTIVE_QUIZ_STATES), F.text == "🎯 Почати квіз")
-async def prompt_quiz_restart(message: Message, state: FSMContext, bot: Bot) -> None:
+async def prompt_quiz_restart(
+    message: Message, state: FSMContext, bot: Bot | None = None
+) -> None:
     """Ask before replacing a quiz that is already in progress."""
     previous_state = await state.get_state()
     await state.update_data(restart_previous_state=previous_state)
@@ -464,7 +467,7 @@ def _question_markup(question: Any, question_index: int, word_id: int):
                 text=option,
                 callback_data=f"quiz:answer:{question_index}:{word_id}:{option_index}",
             )
-    builder.button(text="❌ Завершити квіз", callback_data="quiz:cancel")
+    builder.button(text="❌ Завершити", callback_data="quiz:cancel")
     builder.adjust(1)
     return builder.as_markup()
 
@@ -479,7 +482,7 @@ def _question_markup_from_state(data: dict[str, Any]):
                 f"{data['current_word_id']}:{option_index}"
             ),
         )
-    builder.button(text="❌ Завершити квіз", callback_data="quiz:cancel")
+    builder.button(text="❌ Завершити", callback_data="quiz:cancel")
     builder.adjust(1)
     return builder.as_markup()
 
@@ -509,19 +512,19 @@ async def _restore_quiz_screen(
             reply_markup=_mode_keyboard(),
         )
     elif data.get("current_status") == "awaiting":
-        await present_ui(
+        sent_message = await present_ui(
             callback,
             str(data.get("current_question_text", "Поточне питання")),
             reply_markup=_question_markup_from_state(data),
         )
-        await _save_quiz_message_reference(state, callback.message)
+        await _save_quiz_message_reference(state, sent_message or callback.message)
     elif data.get("current_status") == "answered":
-        await present_ui(
+        sent_message = await present_ui(
             callback,
             str(data.get("current_feedback_text", "Відповідь оцінено.")),
             reply_markup=_next_keyboard(int(data.get("current_question_index", 0))),
         )
-        await _save_quiz_message_reference(state, callback.message)
+        await _save_quiz_message_reference(state, sent_message or callback.message)
 
 
 async def _show_next_question(
@@ -600,10 +603,10 @@ async def _show_next_question(
         reply_markup=_question_markup(question, question_index, int(word["id"])),
         bot=getattr(target, "bot", None),
     )
-    if isinstance(target, CallbackQuery):
-        await _save_quiz_message_reference(state, target.message)
-    else:
-        await _save_quiz_message_reference(state, sent_message)
+    await _save_quiz_message_reference(
+        state,
+        sent_message or (target.message if isinstance(target, CallbackQuery) else None),
+    )
 
 
 async def _finish_quiz(target: Message | CallbackQuery, state: FSMContext) -> None:
@@ -784,42 +787,37 @@ async def _answer_feedback(
     if bool(progress["level_up"]):
         current_level = int(progress["level"])
         current_rank_icon, current_rank_name = rank_for_level(current_level)
-        feedback += (
-            "\n\n🎉 <b>НОВИЙ РІВЕНЬ!</b>\n"
-            f"⭐ Рівень <b>{current_level}</b>\n"
-            f"{current_rank_icon} {current_rank_name}\n"
-            "✨ Твій прогрес продовжується 🚀"
-        )
         previous_level = (
             level_for_xp(int(previous_user["total_xp"]))
             if previous_user is not None
             else current_level
         )
         previous_rank = rank_for_level(previous_level)
-        if previous_rank != (current_rank_icon, current_rank_name):
-            feedback += (
-                "\n\n🎖 <b>НОВИЙ РАНГ!</b>\n"
-                f"{current_rank_icon} {current_rank_name}"
+        rank_up = previous_rank != (current_rank_icon, current_rank_name)
+        threshold_xp = (current_level - 1) * XP_PER_LEVEL
+        feedback += (
+            "\n\n🎉 <b>НОВИЙ РІВЕНЬ!</b>\n"
+            f"⭐ Рівень <b>{current_level}</b>\n"
+            + (
+                f"{current_rank_icon} Новий ранг: {current_rank_name}\n"
+                if rank_up
+                else ""
             )
+            + f"✨ {threshold_xp} XP подолано!\n"
+            f"🚀 Наступна ціль — Рівень {current_level + 1}"
+        )
     markup = _next_keyboard(question_index)
     await state.update_data(current_feedback_text=feedback)
-    if isinstance(target, CallbackQuery):
-        if target.message:
-            await target.message.edit_text(feedback, reply_markup=markup)
-            await _save_quiz_message_reference(state, target.message)
-    else:
-        data = await state.get_data()
-        message_id = data.get("quiz_message_id")
-        chat_id = data.get("quiz_chat_id")
-        if bot is not None and message_id is not None and chat_id is not None:
-            await bot.edit_message_text(
-                chat_id=int(chat_id),
-                message_id=int(message_id),
-                text=feedback,
-                reply_markup=markup,
-            )
-        else:
-            await target.answer(feedback, reply_markup=markup)
+    sent_message = await present_ui(
+        target,
+        feedback,
+        reply_markup=markup,
+        bot=bot,
+    )
+    await _save_quiz_message_reference(
+        state,
+        sent_message or (target.message if isinstance(target, CallbackQuery) else None),
+    )
 
 
 async def _skip_deleted_question(
@@ -831,7 +829,7 @@ async def _skip_deleted_question(
     await state.set_state(QuizStates.answering_choice)
     if isinstance(target, CallbackQuery):
         if target.message:
-            await target.message.edit_text("Це слово було видалено. Переходимо далі…")
+            await present_ui(target, "Це слово було видалено. Переходимо далі…")
     else:
         await target.answer("Це слово було видалено. Переходимо далі…")
     await _show_next_question(target, state, db)

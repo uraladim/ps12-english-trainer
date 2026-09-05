@@ -205,18 +205,13 @@ def build_question(
         UKRAINIAN_ENGLISH_CHOICE,
     )
     if is_english_to_ukrainian:
-        prompt = f'Що означає «{english}»?'
+        prompt = f"Переклади українською:\n{english}"
         correct = _choice_value(word, ukrainian=True)
         field_is_ukrainian = True
     else:
-        prompt = f'Як буде «{ukrainian}»?'
+        prompt = f"Переклади англійською:\n{ukrainian}"
         correct = _choice_value(word, ukrainian=False)
         field_is_ukrainian = False
-
-    if resolved_mode == ENGLISH_UKRAINIAN_TEXT:
-        prompt = f"Переклади українською:\n{english}"
-    elif resolved_mode == UKRAINIAN_ENGLISH_TEXT:
-        prompt = f"Напиши англійською:\n{ukrainian}"
 
     if not is_choice:
         return QuizQuestion(int(word["id"]), resolved_mode, prompt, correct, None)
