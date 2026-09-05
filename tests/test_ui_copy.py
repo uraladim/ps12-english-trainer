@@ -73,6 +73,34 @@ class UiCopyTests(unittest.TestCase):
         self.assertIn("🌱 Новачок", text)
         self.assertNotIn("User 12", text)
 
+    def test_ranking_uses_persisted_xp_and_shared_level_rank_helpers(self) -> None:
+        text = ranking_text(
+            [
+                {
+                    "telegram_id": 1,
+                    "first_name": "Current",
+                    "last_name": None,
+                    "username": None,
+                    "total_xp": 258,
+                },
+                {
+                    "telegram_id": 2,
+                    "first_name": "Top",
+                    "last_name": None,
+                    "username": None,
+                    "total_xp": 298,
+                },
+            ],
+            current_user_id=1,
+        )
+
+        self.assertLess(text.index("Top"), text.index("Current"))
+        self.assertIn("🥇 Top — 298 XP • ⭐ 3 • 🌱 Новачок", text)
+        self.assertIn("🥈 Current (Ви) — 258 XP • ⭐ 3 • 🌱 Новачок", text)
+        self.assertIn("👤 Ви: #2", text)
+        self.assertIn("✨ 258 XP · ⭐ Рівень 3", text)
+        self.assertIn("🌱 Новачок", text)
+
     def test_quiz_and_admin_buttons_use_compact_labels(self) -> None:
         set_markup = _set_selection_keyboard(
             [{"id": 1, "name": "Basics", "word_count": 3}]

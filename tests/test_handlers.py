@@ -165,8 +165,8 @@ class HandlerSmokeTests(unittest.IsolatedAsyncioTestCase):
             text = ranking_text(await database.get_ranking(), current_user_id=12)
 
             self.assertIn("🏆 <b>Рейтинг PS-12</b>", text)
-            self.assertIn("🥇 User 1 — 110 XP • 🌱 Новачок", text)
-            self.assertIn("10. User 10 — 20 XP", text)
+            self.assertIn("🥇 User 1 — 110 XP • ⭐ 2 • 🌱 Новачок", text)
+            self.assertIn("10. User 10 — 20 XP • ⭐ 1 • 🌱 Новачок", text)
             self.assertNotIn("User 11 —", text)
             self.assertIn("👤 Ви: #12", text)
             self.assertIn("✨ 0 XP · ⭐ Рівень 1", text)
@@ -202,7 +202,7 @@ class HandlerSmokeTests(unittest.IsolatedAsyncioTestCase):
         text = ranking_text(users, current_user_id=3)
 
         self.assertLess(text.index("🥇 Same"), text.index("🥈 Same"))
-        self.assertIn("🥉 Користувач (Ви) — 0 XP", text)
+        self.assertIn("🥉 Користувач (Ви) — 0 XP • ⭐ 1 • 🌱 Новачок", text)
         self.assertIn("👤 Ви: #3", text)
 
     def test_ranking_text_handles_empty_leaderboard(self) -> None:

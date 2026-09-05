@@ -99,6 +99,6 @@ class AchievementTests(unittest.TestCase):
         )
 
         self.assertIn(
-            "🥇 Student (Ви) — 250 XP • 🌱 Новачок",
+            "🥇 Student (Ви) — 250 XP • ⭐ 3 • 🌱 Новачок",
             text,
         )

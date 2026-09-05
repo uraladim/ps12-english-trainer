@@ -1,5 +1,27 @@
 # Checkpoint Changelog
 
+## 2026-09-05 11:56 UTC
+
+- **Requested:** Verify the progression rebalance did not break persisted XP accounting,
+  leaderboard ordering, shared level/rank displays, or duplicate-answer protection.
+- **Audit result:** Passed. `get_ranking()` orders persisted `users.total_xp` descending,
+  refresh handlers query the database again, and leaderboard rows plus the `👤 Ви` block
+  use the same central `level_for_xp()` and `rank_for_level()` helpers as Profile and
+  Quiz Completion.
+- **Changed:** Leaderboard rows now show the exact persisted XP, derived level, and rank.
+  Removed display-side XP clamping so leaderboard text cannot replace a persisted value.
+  Added a per-user answer lock and a second `current_status == "awaiting"` check so
+  concurrent duplicate callbacks cannot award or deduct XP twice.
+- **Verified:** Correct `+10`, almost `+5`, wrong `−3`, XP floor `0`, sequential duplicate
+  callbacks, concurrent duplicate callbacks, 258/298 XP → Level 3 / `🌱 Новачок`, and
+  leaderboard order/position consistency.
+- **Tested:**
+  - `uv run python -m compileall -q telegram_bot tests` — passed.
+  - Focused quiz/database/UI/achievement/leaderboard tests — **57 passed**.
+  - Legacy fixed-100-XP and old-rank search — no matches.
+  - Live `data/quiz_bot.db` was not used by tests; all database tests use temporary
+    in-memory databases.
+
 ## 2026-09-05 11:41 UTC
 
 - **Requested:** Rebalance only the derived level/rank progression without changing stored XP, quiz scoring, database schema, or existing user data.

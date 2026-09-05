@@ -1,7 +1,7 @@
 PS-12 English Trainer — Restore Guide
 =====================================
 
-Current checkpoint state (2026-09-05 11:41 UTC)
+Current checkpoint state (2026-09-05 11:56 UTC)
 ------------------------------------------------
 
 - The imported project remains a Python 3.13 `uv` project using aiogram 3 and SQLite.
@@ -16,6 +16,11 @@ Current checkpoint state (2026-09-05 11:41 UTC)
   `20–29 Експерт`, `30–39 Майстер`, `40–49 Профі`, and `50 Легенда`.
 - Level progress and XP remaining use the real interval between adjacent level thresholds.
   Level 50 shows `🏆 Максимальний рівень!`.
+- Leaderboard rows display persisted XP plus the shared derived level/rank. Refresh reads
+  current database values again; no leaderboard-side XP recalculation or migration occurs.
+- Correct answers award `+10`, almost-correct answers `+5`, wrong answers `−3`, with XP
+  floored at zero. Per-user answer locking and the awaiting-status check prevent duplicate
+  callbacks or stale buttons from changing XP twice.
 - The exact Replit workflow is `PS-12 English Trainer` and its exact command is:
 
       uv run python -m telegram_bot
@@ -57,7 +62,7 @@ replace it; it contains users, word sets, words, XP, streaks, and progress.
 Use only the lightweight checks needed for the current UI/progression changes:
 
     uv run python -m compileall -q telegram_bot tests
-    uv run --with pytest pytest -q tests/test_quiz.py tests/test_ui_copy.py tests/test_achievements.py
+    uv run --with pytest pytest -q tests/test_quiz.py tests/test_database.py tests/test_ui_copy.py tests/test_achievements.py tests/test_handlers.py::HandlerSmokeTests::test_ranking_handler_shows_current_position_and_top_ten tests/test_handlers.py::HandlerSmokeTests::test_ranking_text_handles_ties_and_missing_names tests/test_handlers.py::HandlerSmokeTests::test_ranking_text_handles_empty_leaderboard
 
 6. Start the bot
 ----------------
@@ -74,7 +79,7 @@ Expected logs include:
     Start polling
     Run polling for bot
 
-The current checkpoint was verified with 46 focused tests. Do not run a full audit,
+The current checkpoint was verified with 57 focused tests. Do not run a full audit,
 dispatcher replay, heavy end-to-end test, or exhaustive suite for this UI checkpoint.
 
 Only one process may poll with the same Telegram bot token at a time.

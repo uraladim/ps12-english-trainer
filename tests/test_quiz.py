@@ -1,3 +1,4 @@
+import asyncio
 import random
 import unittest
 
@@ -251,6 +252,9 @@ class ProgressTests(unittest.TestCase):
             self.assertEqual(bar.count("█") + bar.count("░"), 10)
         self.assertEqual(level_progress_label(212), "↗️ До рівня 3: 38 XP")
         self.assertEqual(level_progress_label(105000), "🏆 Максимальний рівень!")
+        for total_xp in (258, 298):
+            self.assertEqual(level_for_xp(total_xp), 3)
+            self.assertEqual(rank_for_level(level_for_xp(total_xp)), ("🌱", "Новачок"))
 
     def test_profile_shows_persisted_progress_without_fabrication(self) -> None:
         text = profile_text(
@@ -469,6 +473,38 @@ class QuizSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(user["current_streak"], 1)
         self.assertEqual(user["best_streak"], 1)
         self.assertTrue(callback.answers[-1][1])
+
+    async def test_concurrent_duplicate_answer_callbacks_update_stats_once(self) -> None:
+        state = FakeState(
+            {
+                "current_status": "awaiting",
+                "current_question_index": 0,
+                "current_word_id": self.word_id,
+                "current_options": ["вологий"],
+                "current_expected_value": "вологий",
+                "current_accepted_value": "вологий",
+                "current_correct": "вологий",
+                "total_questions": 1,
+                "correct": 0,
+                "wrong": 0,
+                "almost_correct": 0,
+                "session_streak": 0,
+                "session_best_streak": 0,
+            }
+        )
+        state.state = QuizStates.answering_choice.state
+        callbacks = [
+            FakeCallback(f"quiz:answer:0:{self.word_id}:0"),
+            FakeCallback(f"quiz:answer:0:{self.word_id}:0"),
+        ]
+
+        await asyncio.gather(
+            *(handle_choice_answer(callback, state, self.database) for callback in callbacks)
+        )
+
+        user = await self.database.get_user(1001)
+        self.assertEqual(user["correct_answers"], 1)
+        self.assertEqual(user["total_xp"], 10)
 
     async def test_stale_old_question_callback_is_ignored_and_answered(self) -> None:
         await self.database.record_answer(1001, self.word_id, correct=True)

@@ -74,7 +74,7 @@ def ranking_text(
     ordered = sorted(
         users,
         key=lambda user: (
-            -max(0, int(user.get("total_xp", 0))),
+            -int(user.get("total_xp", 0)),
             str(user.get("first_name") or "").casefold(),
             str(user.get("last_name") or "").casefold(),
             int(user.get("telegram_id", 0)),
@@ -89,7 +89,7 @@ def ranking_text(
     medals = ("🥇", "🥈", "🥉")
     for index, user in enumerate(top_users, start=1):
         prefix = medals[index - 1] if index <= len(medals) else f"{index}."
-        xp = max(0, int(user.get("total_xp", 0)))
+        xp = int(user.get("total_xp", 0))
         level = level_for_xp(xp)
         rank_icon, rank_name = rank_for_level(level)
         is_current = (
@@ -97,8 +97,10 @@ def ranking_text(
             and int(user.get("telegram_id", -1)) == int(current_user_id)
         )
         marker = " (Ви)" if is_current else ""
-        rank_suffix = f" • {rank_icon} {rank_name}" if xp >= 100 else ""
-        rows.append(f"{prefix} {_display_name(user)}{marker} — {xp} XP{rank_suffix}")
+        rows.append(
+            f"{prefix} {_display_name(user)}{marker} — "
+            f"{xp} XP • ⭐ {level} • {rank_icon} {rank_name}"
+        )
 
     sections = [lines[0], "\n".join(rows)]
     if current_user_id is not None:
@@ -112,7 +114,7 @@ def ranking_text(
         )
         if current_position is not None:
             current = ordered[current_position - 1]
-            current_xp = max(0, int(current.get("total_xp", 0)))
+            current_xp = int(current.get("total_xp", 0))
             current_level = level_for_xp(current_xp)
             current_rank_icon, current_rank_name = rank_for_level(current_level)
             sections.append(

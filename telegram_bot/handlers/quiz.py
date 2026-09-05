@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import defaultdict
 from html import escape
 import logging
 import random
@@ -81,6 +83,7 @@ ACTIVE_QUIZ_STATES = (
     QuizStates.answering_text,
     QuizStates.waiting_next,
 )
+_ANSWER_LOCKS: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
 def _set_selection_keyboard(word_sets: list[dict[str, Any]]):
@@ -669,9 +672,38 @@ async def _answer_feedback(
     answer: str,
     distance: int | None = None,
     bot: Bot | None = None,
-) -> None:
-    data = await state.get_data()
+) -> bool:
     user_id = target.from_user.id if target.from_user else 0
+    async with _ANSWER_LOCKS[user_id]:
+        data = await state.get_data()
+        if data.get("current_status") != "awaiting":
+            return False
+        await _answer_feedback_locked(
+            target,
+            state,
+            db,
+            result,
+            answer,
+            user_id=user_id,
+            distance=distance,
+            bot=bot,
+            data=data,
+        )
+    return True
+
+
+async def _answer_feedback_locked(
+    target: Message | CallbackQuery,
+    state: FSMContext,
+    db: Database,
+    result: str,
+    answer: str,
+    distance: int | None = None,
+    bot: Bot | None = None,
+    *,
+    user_id: int,
+    data: dict[str, object],
+) -> None:
     word_id = int(data["current_word_id"])
     correct_answer = str(data["current_correct"])
     tracks_achievements = result in {"correct", "almost"}
