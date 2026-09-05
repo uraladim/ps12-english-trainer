@@ -1,0 +1,82 @@
+PS-12 English Trainer — Restore Guide
+=====================================
+
+1. Import
+---------
+Import `ps12_bot_CHECKPOINT.zip` into a new Replit project. Make sure the archive
+contents are at the project root, with `pyproject.toml`, `telegram_bot/`, `tests/`,
+and `data/` visible there.
+
+2. Add Secrets
+--------------
+In Replit Secrets, add:
+
+- `BOT_TOKEN` — the Telegram bot token
+- `ADMIN_ID` — the numeric Telegram administrator ID
+
+Never put real secret values in source files, `.env`, this guide, the ZIP, or chat.
+
+3. Install dependencies
+-----------------------
+From the project root, run:
+
+    uv sync
+
+4. Verify the database
+----------------------
+Confirm that `data/quiz_bot.db` exists. Do not delete, recreate, reset, migrate, or
+replace it; it contains users, word sets, words, XP, streaks, and progress.
+
+5. Run lightweight checks
+-------------------------
+Use only the lightweight checks needed for UI changes:
+
+    uv run python -m compileall -q telegram_bot tests
+    uv run --with pytest pytest -q tests/test_quiz.py tests/test_ui_copy.py
+
+6. Start the bot
+----------------
+Exact command:
+
+    uv run python -m telegram_bot
+
+Configured Replit workflow:
+
+    PS-12 English Trainer
+
+Expected logs include:
+
+    Start polling
+    Run polling for bot
+
+Only one process may poll with the same Telegram bot token at a time.
+
+7. Basic Telegram smoke test
+----------------------------
+Send `/start`, open Profile, Ranking, Word Sets, and Quiz setup, and confirm the
+screens are compact, use the expected Ukrainian labels, and keep one current UI
+screen. During a quiz, confirm correct answers show `✨ +10 XP`, almost-correct
+answers show `✨ +5 XP`, and incorrect answers show `💔 −3 XP` plus
+`🔥 Серію втрачено`; confirm the correct answer remains visible. After the first
+correct answer, confirm the profile shows level, rank, XP progress, and
+`Досягнення: unlocked/total`.
+In `🏆 Рейтинг PS-12`, confirm positions 1–3 use medals, zero-XP rows stay
+minimal, and the compact `👤 Ви` summary shows the current user's position and
+rank. In quiz setup, confirm the three steps, clean mode labels, and compact
+question layout remain visible. On completion, confirm earned, lost, net, total
+XP, rank, and next-level progress are shown; the lost line may be omitted when
+no XP was lost. When crossing a 100-XP boundary, confirm the celebratory
+level-up message appears once; when the rank changes, confirm the rank-up message
+appears once. Levels/ranks remain derived from current XP, so a penalty can lower
+the displayed level without changing the database schema. As an administrator,
+open `/admin` and confirm its buttons work.
+
+8. Common restore issues
+------------------------
+- Missing secrets: add `BOT_TOKEN` and numeric `ADMIN_ID` in Replit Secrets.
+- Files nested in a subfolder: move the archive contents to the project root.
+- Dependencies missing: run `uv sync` beside `pyproject.toml`.
+- Polling conflict: stop other copies using the same bot token.
+- Database missing: restore the included `data/quiz_bot.db`; never create a blank
+  replacement over the preserved database.
+- Telegram errors: check the token, network access, and that only one poller runs.

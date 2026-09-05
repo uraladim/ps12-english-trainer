@@ -1,0 +1,7 @@
+Metadata-Version: 2.4
+Name: english-ukrainian-quiz-bot
+Version: 0.1.0
+Summary: An English-Ukrainian quiz bot for a university group built with aiogram 3.
+Requires-Python: >=3.13
+Requires-Dist: aiogram<4.0,>=3.31.0
+Requires-Dist: aiosqlite>=0.22.1

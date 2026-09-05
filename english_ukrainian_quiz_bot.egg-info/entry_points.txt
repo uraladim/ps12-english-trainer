@@ -1,0 +1,2 @@
+[console_scripts]
+quiz-bot = telegram_bot.main:run
