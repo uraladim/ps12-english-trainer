@@ -9,6 +9,7 @@ from aiogram.enums import ParseMode
 
 from telegram_bot.config import Settings
 from telegram_bot.database import Database
+from telegram_bot.group_scheduler import GroupQuizScheduler
 from telegram_bot.handlers import (
     admin_router,
     common_router,
@@ -52,10 +53,14 @@ async def main() -> None:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     dispatcher = build_dispatcher(database, settings)
+    scheduler = GroupQuizScheduler(database, bot)
+    scheduler_task = asyncio.create_task(scheduler.run())
 
     try:
         await dispatcher.start_polling(bot)
     finally:
+        await scheduler.stop()
+        await scheduler_task
         await database.close()
         await bot.session.close()
 

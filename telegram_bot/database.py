@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -80,6 +81,12 @@ class Database:
                 title TEXT NOT NULL,
                 created_by INTEGER,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                auto_quiz_enabled INTEGER NOT NULL DEFAULT 0,
+                min_quizzes_per_day INTEGER NOT NULL DEFAULT 3,
+                max_quizzes_per_day INTEGER NOT NULL DEFAULT 5,
+                start_hour INTEGER NOT NULL DEFAULT 9,
+                end_hour INTEGER NOT NULL DEFAULT 21,
+                timezone TEXT NOT NULL DEFAULT 'Europe/Kyiv',
                 FOREIGN KEY (created_by) REFERENCES users(telegram_id) ON DELETE SET NULL
             );
 
@@ -92,6 +99,7 @@ class Database:
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 started_at TEXT,
                 completed_at TEXT,
+                message_id INTEGER,
                 FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
                 FOREIGN KEY (word_set_id) REFERENCES word_sets(id) ON DELETE SET NULL,
                 FOREIGN KEY (created_by) REFERENCES users(telegram_id) ON DELETE SET NULL
@@ -122,7 +130,34 @@ class Database:
                 FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
                 FOREIGN KEY (user_id) REFERENCES users(telegram_id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS group_quiz_schedules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id INTEGER NOT NULL,
+                schedule_date TEXT NOT NULL,
+                planned_times TEXT NOT NULL,
+                target_count INTEGER NOT NULL,
+                published_count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (group_id, schedule_date),
+                FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+            );
             """
+        )
+        await self._ensure_columns(
+            "groups",
+            {
+                "auto_quiz_enabled": "INTEGER NOT NULL DEFAULT 0",
+                "min_quizzes_per_day": "INTEGER NOT NULL DEFAULT 3",
+                "max_quizzes_per_day": "INTEGER NOT NULL DEFAULT 5",
+                "start_hour": "INTEGER NOT NULL DEFAULT 9",
+                "end_hour": "INTEGER NOT NULL DEFAULT 21",
+                "timezone": "TEXT NOT NULL DEFAULT 'Europe/Kyiv'",
+            },
+        )
+        await self._ensure_columns(
+            "group_quizzes",
+            {"message_id": "INTEGER"},
         )
         async with self.connection.execute(
             "PRAGMA table_info(level_announcements)"
@@ -140,6 +175,20 @@ class Database:
             """
         )
         await self.connection.commit()
+
+    async def _ensure_columns(
+        self,
+        table: str,
+        columns: dict[str, str],
+    ) -> None:
+        connection = self._connection()
+        async with connection.execute(f"PRAGMA table_info({table})") as cursor:
+            existing = {str(row["name"]) for row in await cursor.fetchall()}
+        for name, definition in columns.items():
+            if name not in existing:
+                await connection.execute(
+                    f"ALTER TABLE {table} ADD COLUMN {name} {definition}"
+                )
 
     async def close(self) -> None:
         """Close the database connection."""
@@ -582,7 +631,9 @@ class Database:
         """Return the group-mode record for a Telegram group chat."""
         async with self._connection().execute(
             """
-            SELECT id, telegram_chat_id, title, created_by, created_at
+            SELECT id, telegram_chat_id, title, created_by, created_at,
+                   auto_quiz_enabled, min_quizzes_per_day, max_quizzes_per_day,
+                   start_hour, end_hour, timezone
             FROM groups
             WHERE telegram_chat_id = ?
             """,
@@ -590,6 +641,61 @@ class Database:
         ) as cursor:
             row = await cursor.fetchone()
         return dict(row) if row else None
+
+    async def list_auto_quiz_groups(self) -> list[dict[str, Any]]:
+        """Return groups that have automatic quizzes enabled."""
+        async with self._connection().execute(
+            """
+            SELECT id, telegram_chat_id, title, created_by, created_at,
+                   auto_quiz_enabled, min_quizzes_per_day, max_quizzes_per_day,
+                   start_hour, end_hour, timezone
+            FROM groups
+            WHERE auto_quiz_enabled = 1
+            ORDER BY id
+            """
+        ) as cursor:
+            rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
+
+    async def set_group_auto_quiz_enabled(self, group_id: int, enabled: bool) -> None:
+        """Enable or disable automatic quizzes for one registered group."""
+        await self._connection().execute(
+            "UPDATE groups SET auto_quiz_enabled = ? WHERE id = ?",
+            (int(enabled), group_id),
+        )
+        await self._connection().commit()
+
+    async def update_group_quiz_settings(
+        self,
+        group_id: int,
+        *,
+        min_quizzes_per_day: int,
+        max_quizzes_per_day: int,
+        start_hour: int,
+        end_hour: int,
+        timezone_name: str,
+    ) -> None:
+        """Persist validated automatic-quiz settings for one group."""
+        await self._connection().execute(
+            """
+            UPDATE groups
+            SET min_quizzes_per_day = ?,
+                max_quizzes_per_day = ?,
+                start_hour = ?,
+                end_hour = ?,
+                timezone = ?
+            WHERE id = ?
+            """,
+            (
+                min_quizzes_per_day,
+                max_quizzes_per_day,
+                start_hour,
+                end_hour,
+                timezone_name,
+                group_id,
+            ),
+        )
+        await self._connection().commit()
 
     async def create_group_quiz(
         self,
@@ -602,14 +708,23 @@ class Database:
         connection = self._connection()
         async with connection.execute(
             """
-            INSERT INTO group_quizzes (group_id, word_set_id, created_by, status)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO group_quizzes
+                (group_id, word_set_id, created_by, status, started_at)
+            VALUES (?, ?, ?, ?, CASE WHEN ? = 'active' THEN CURRENT_TIMESTAMP END)
             """,
-            (group_id, word_set_id, created_by, status),
+            (group_id, word_set_id, created_by, status, status),
         ) as cursor:
             group_quiz_id = int(cursor.lastrowid)
         await connection.commit()
         return group_quiz_id
+
+    async def set_group_quiz_message(self, group_quiz_id: int, message_id: int) -> None:
+        """Remember the Telegram message used to display one group quiz."""
+        await self._connection().execute(
+            "UPDATE group_quizzes SET message_id = ? WHERE id = ?",
+            (message_id, group_quiz_id),
+        )
+        await self._connection().commit()
 
     async def get_group_quiz(self, group_quiz_id: int) -> dict[str, Any] | None:
         """Return a group quiz together with its Telegram chat id."""
@@ -617,7 +732,7 @@ class Database:
             """
             SELECT gq.id, gq.group_id, gq.word_set_id, gq.created_by,
                    gq.status, gq.created_at, gq.started_at, gq.completed_at,
-                   g.telegram_chat_id
+                   gq.message_id, g.telegram_chat_id
             FROM group_quizzes AS gq
             JOIN groups AS g ON g.id = gq.group_id
             WHERE gq.id = ?
@@ -626,6 +741,115 @@ class Database:
         ) as cursor:
             row = await cursor.fetchone()
         return dict(row) if row else None
+
+    async def create_daily_group_schedule(
+        self,
+        group_id: int,
+        schedule_date: str,
+        planned_times: str,
+        target_count: int,
+    ) -> dict[str, Any]:
+        """Create one persisted daily schedule, preserving an existing one."""
+        await self._connection().execute(
+            """
+            INSERT OR IGNORE INTO group_quiz_schedules
+                (group_id, schedule_date, planned_times, target_count)
+            VALUES (?, ?, ?, ?)
+            """,
+            (group_id, schedule_date, planned_times, target_count),
+        )
+        await self._connection().commit()
+        async with self._connection().execute(
+            """
+            SELECT id, group_id, schedule_date, planned_times,
+                   target_count, published_count, created_at
+            FROM group_quiz_schedules
+            WHERE group_id = ? AND schedule_date = ?
+            """,
+            (group_id, schedule_date),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            raise RuntimeError("Daily group schedule was not created.")
+        return dict(row)
+
+    async def claim_due_schedule_slot(
+        self,
+        schedule_id: int,
+        current_time: str,
+    ) -> bool:
+        """Claim at most one due slot so restarts cannot publish duplicates."""
+        import json
+
+        async with self._connection().execute(
+            """
+            SELECT planned_times, target_count, published_count
+            FROM group_quiz_schedules
+            WHERE id = ?
+            """,
+            (schedule_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        if row is None:
+            return False
+        planned_times = json.loads(str(row["planned_times"]))
+        published_count = int(row["published_count"])
+        target_count = int(row["target_count"])
+        if published_count >= target_count or published_count >= len(planned_times):
+            return False
+        if str(planned_times[published_count]) > current_time:
+            return False
+        cursor = await self._connection().execute(
+            """
+            UPDATE group_quiz_schedules
+            SET published_count = published_count + 1
+            WHERE id = ? AND published_count = ?
+            """,
+            (schedule_id, published_count),
+        )
+        await self._connection().commit()
+        return cursor.rowcount > 0
+
+    async def close_expired_group_quizzes(
+        self,
+        now: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Close active quizzes older than two hours and return neutral stats."""
+        current = now or datetime.now(timezone.utc)
+        cutoff = current - timedelta(hours=2)
+        cutoff_text = cutoff.strftime("%Y-%m-%d %H:%M:%S")
+        connection = self._connection()
+        async with connection.execute(
+            """
+            SELECT gq.id, gq.group_id, gq.message_id, g.telegram_chat_id,
+                   COUNT(gqa.id) AS answered_count,
+                   COALESCE(SUM(gqa.is_correct), 0) AS correct_count
+            FROM group_quizzes AS gq
+            JOIN groups AS g ON g.id = gq.group_id
+            LEFT JOIN group_quiz_answers AS gqa ON gqa.group_quiz_id = gq.id
+            WHERE gq.status = 'active'
+              AND datetime(COALESCE(gq.started_at, gq.created_at)) <= datetime(?)
+            GROUP BY gq.id
+            """,
+            (cutoff_text,),
+        ) as cursor:
+            rows = [dict(row) for row in await cursor.fetchall()]
+        if not rows:
+            return []
+        await connection.executemany(
+            """
+            UPDATE group_quizzes
+            SET status = 'completed', completed_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND status = 'active'
+            """,
+            [(int(row["id"]),) for row in rows],
+        )
+        await connection.commit()
+        for row in rows:
+            answered = int(row["answered_count"])
+            correct = int(row["correct_count"])
+            row["accuracy"] = round(correct * 100 / answered, 1) if answered else 0.0
+        return rows
 
     async def record_group_quiz_answer(
         self,

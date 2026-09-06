@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import random
 from html import escape
-from typing import Any
+from typing import Any, Awaitable, Callable
 
 from aiogram import F, Router
 from aiogram.filters import Command
@@ -28,6 +28,9 @@ router = Router(name=__name__)
 
 GROUP_CHAT_TYPES = {"group", "supergroup"}
 GROUP_QUIZ_COMMAND = "groupquiz"
+GROUP_AUTO_ON_COMMAND = "groupauto_on"
+GROUP_AUTO_OFF_COMMAND = "groupauto_off"
+GROUP_STATUS_COMMAND = "groupstatus"
 _DIRECTION_CODES = {
     "e": ENGLISH_UKRAINIAN_CHOICE,
     "u": UKRAINIAN_ENGLISH_CHOICE,
@@ -91,27 +94,21 @@ async def _group_message_denied(message: Message, text: str) -> None:
     await message.answer(text)
 
 
-@router.message(Command(GROUP_QUIZ_COMMAND))
-async def handle_group_quiz(
-    message: Message,
-    settings: Settings,
+async def publish_group_quiz(
     db: Database,
-) -> None:
-    """Start one shared quiz when the administrator invokes it in a group."""
-    if message.chat.type not in GROUP_CHAT_TYPES:
-        await _group_message_denied(
-            message,
-            "⛔ Ця команда працює лише в групі або супергрупі.",
-        )
-        return
-    if message.from_user is None or not is_admin(message.from_user.id, settings):
-        await _group_message_denied(message, "⛔ Доступ заборонено.")
-        return
-
+    send_message: Callable[..., Awaitable[Any]],
+    *,
+    chat_id: int,
+    group_title: str,
+    created_by: int | None,
+    report_errors: bool = False,
+) -> int | None:
+    """Publish one shared group quiz through the existing question flow."""
     words = await db.get_quiz_words()
     if not words:
-        await _group_message_denied(message, "⚠️ Немає активних слів для квізу.")
-        return
+        if report_errors:
+            await send_message("⚠️ Немає активних слів для квізу.")
+        return None
 
     mode = random.SystemRandom().choice(
         (ENGLISH_UKRAINIAN_CHOICE, UKRAINIAN_ENGLISH_CHOICE)
@@ -119,30 +116,28 @@ async def handle_group_quiz(
     word = random.SystemRandom().choice(words)
     preview = _build_group_question(word, mode, 0, words)
     if preview.options is None or len(preview.options) != 4:
-        await _group_message_denied(
-            message,
-            "⚠️ Потрібно щонайменше 4 різні варіанти відповіді.",
-        )
-        return
+        if report_errors:
+            await send_message(
+                "⚠️ Потрібно щонайменше 4 різні варіанти відповіді."
+            )
+        return None
 
-    group = await db.get_group_by_chat_id(message.chat.id)
+    group = await db.get_group_by_chat_id(chat_id)
     if group is None:
-        group_id = await db.create_group(
-            message.chat.id,
-            message.chat.title or str(message.chat.id),
-            created_by=message.from_user.id,
-        )
+        if created_by is None:
+            return None
+        group_id = await db.create_group(chat_id, group_title, created_by=created_by)
     else:
         group_id = int(group["id"])
 
     quiz_id = await db.create_group_quiz(
         group_id,
         word_set_id=int(word["set_id"]),
-        created_by=message.from_user.id,
+        created_by=created_by,
         status="active",
     )
     question = _build_group_question(word, mode, quiz_id, words)
-    await message.answer(
+    sent = await send_message(
         _question_text(quiz_id, question),
         reply_markup=_group_quiz_keyboard(
             quiz_id,
@@ -151,6 +146,112 @@ async def handle_group_quiz(
             question.options or [],
         ),
     )
+    message_id = getattr(sent, "message_id", None)
+    if message_id is not None:
+        await db.set_group_quiz_message(quiz_id, int(message_id))
+    return quiz_id
+
+
+async def _admin_group(
+    message: Message,
+    settings: Settings,
+    db: Database,
+) -> dict[str, Any] | None:
+    if message.chat.type not in GROUP_CHAT_TYPES:
+        await _group_message_denied(
+            message,
+            "⛔ Ця команда працює лише в групі або супергрупі.",
+        )
+        return None
+    if message.from_user is None or not is_admin(message.from_user.id, settings):
+        await _group_message_denied(message, "⛔ Доступ заборонено.")
+        return None
+    group = await db.get_group_by_chat_id(message.chat.id)
+    if group is None:
+        group_id = await db.create_group(
+            message.chat.id,
+            message.chat.title or str(message.chat.id),
+            created_by=message.from_user.id,
+        )
+        group = await db.get_group_by_chat_id(message.chat.id)
+        if group is None or int(group["id"]) != group_id:
+            raise RuntimeError("Registered group could not be loaded.")
+    return group
+
+
+def _group_settings_text(group: dict[str, Any]) -> str:
+    enabled = "увімкнено" if int(group["auto_quiz_enabled"]) else "вимкнено"
+    return (
+        "⚙️ <b>Автоматичні групові квізи</b>\n\n"
+        f"Статус: <b>{enabled}</b>\n"
+        f"Квізів на день: <b>{int(group['min_quizzes_per_day'])}–"
+        f"{int(group['max_quizzes_per_day'])}</b>\n"
+        f"Час: <b>{int(group['start_hour']):02d}:00–"
+        f"{int(group['end_hour']):02d}:00</b>\n"
+        f"Часовий пояс: <b>{escape(str(group['timezone']))}</b>"
+    )
+
+
+@router.message(Command(GROUP_QUIZ_COMMAND))
+async def handle_group_quiz(
+    message: Message,
+    settings: Settings,
+    db: Database,
+) -> None:
+    """Start one shared quiz when the administrator invokes it in a group."""
+    if await _admin_group(message, settings, db) is None:
+        return
+    await publish_group_quiz(
+        db,
+        message.answer,
+        chat_id=message.chat.id,
+        group_title=message.chat.title or str(message.chat.id),
+        created_by=message.from_user.id if message.from_user else None,
+        report_errors=True,
+    )
+
+
+@router.message(Command(GROUP_AUTO_ON_COMMAND))
+async def handle_group_auto_on(
+    message: Message,
+    settings: Settings,
+    db: Database,
+) -> None:
+    group = await _admin_group(message, settings, db)
+    if group is None:
+        return
+    await db.set_group_auto_quiz_enabled(int(group["id"]), True)
+    group["auto_quiz_enabled"] = 1
+    await message.answer(
+        "✅ Автоматичні квізи увімкнено.\n\n" + _group_settings_text(group)
+    )
+
+
+@router.message(Command(GROUP_AUTO_OFF_COMMAND))
+async def handle_group_auto_off(
+    message: Message,
+    settings: Settings,
+    db: Database,
+) -> None:
+    group = await _admin_group(message, settings, db)
+    if group is None:
+        return
+    await db.set_group_auto_quiz_enabled(int(group["id"]), False)
+    group["auto_quiz_enabled"] = 0
+    await message.answer(
+        "⏸ Автоматичні квізи вимкнено.\n\n" + _group_settings_text(group)
+    )
+
+
+@router.message(Command(GROUP_STATUS_COMMAND))
+async def handle_group_status(
+    message: Message,
+    settings: Settings,
+    db: Database,
+) -> None:
+    group = await _admin_group(message, settings, db)
+    if group is not None:
+        await message.answer(_group_settings_text(group))
 
 
 @router.callback_query(F.data.startswith("groupquiz:answer:"))

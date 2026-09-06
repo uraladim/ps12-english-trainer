@@ -160,3 +160,31 @@ class GroupQuizTests(unittest.IsolatedAsyncioTestCase):
             """
         ) as cursor:
             self.assertEqual([tuple(row) for row in await cursor.fetchall()], [(1, 100, 2, 1)])
+
+    async def test_callback_after_expiration_cannot_change_progress(self) -> None:
+        group_message = FakeGroupMessage(42)
+        await handle_group_quiz(group_message, self.settings, self.database)
+        buttons = [
+            button
+            for row in group_message.responses[0][1].inline_keyboard
+            for button in row
+        ]
+        quiz_id = int(buttons[0].callback_data.split(":")[2])
+        await self.database.connection.execute(
+            """
+            UPDATE group_quizzes
+            SET status = 'completed', completed_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (quiz_id,),
+        )
+        await self.database.connection.commit()
+
+        callback = FakeGroupCallback(buttons[0].callback_data, 100, group_message)
+        await handle_group_quiz_answer(callback, self.database)
+        self.assertEqual(callback.responses, [("Цей квіз більше недоступний.", True)])
+        self.assertEqual((await self.database.get_user(100))["total_xp"], 0)
+        async with self.database.connection.execute(
+            "SELECT COUNT(*) FROM group_quiz_answers"
+        ) as cursor:
+            self.assertEqual((await cursor.fetchone())[0], 0)
