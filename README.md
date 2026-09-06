@@ -50,9 +50,12 @@ The bot uses long polling, so it must remain running to receive Telegram updates
   multiple choice, text answers, alternative answers, near-spelling feedback, and streak
   updates.
 
-SQLite is stored at `data/quiz_bot.db` by default and survives bot process restarts. Set
-`DB_PATH` to use a different path, such as `/data/quiz_bot.db` on a host with a persistent
-`/data` volume. The bot creates missing parent directories for the configured path.
+SQLite is stored at `data/quiz_bot.db` by default for local development. Production must
+provide `DB_PATH` explicitly; on Railway it must be `/data/quiz_bot.db` on a persistent
+`/data` volume. Railway startup is rejected when `DB_PATH` is missing or points elsewhere.
+The bot never copies a database from another path, resets an existing database, or seeds
+backup files. Initialization only creates missing tables/indexes and applies migrations for
+missing columns.
 
 ## Project structure
 

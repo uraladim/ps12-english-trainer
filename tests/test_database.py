@@ -1,3 +1,4 @@
+import sqlite3
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,6 +22,166 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
             await database.close()
 
             self.assertTrue(path.is_file())
+
+    async def test_existing_production_database_is_preserved_during_safe_init(self) -> None:
+        with TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            production_path = root / "data" / "quiz_bot.db"
+            source_path = root / "quiz_bot.db"
+            production_path.parent.mkdir(parents=True)
+
+            with sqlite3.connect(production_path) as connection:
+                connection.executescript(
+                    """
+                    CREATE TABLE users (
+                        telegram_id INTEGER PRIMARY KEY,
+                        username TEXT,
+                        first_name TEXT NOT NULL,
+                        last_name TEXT,
+                        total_xp INTEGER NOT NULL DEFAULT 0,
+                        correct_answers INTEGER NOT NULL DEFAULT 0,
+                        wrong_answers INTEGER NOT NULL DEFAULT 0,
+                        current_streak INTEGER NOT NULL DEFAULT 0,
+                        best_streak INTEGER NOT NULL DEFAULT 0,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL
+                    );
+                    CREATE TABLE word_sets (
+                        id INTEGER PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        created_by INTEGER NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE words (
+                        id INTEGER PRIMARY KEY,
+                        set_id INTEGER NOT NULL,
+                        english TEXT NOT NULL,
+                        ukrainian TEXT NOT NULL,
+                        accepted_english TEXT NOT NULL,
+                        accepted_ukrainian TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE user_word_stats (
+                        user_id INTEGER NOT NULL,
+                        word_id INTEGER NOT NULL,
+                        correct_count INTEGER NOT NULL DEFAULT 0,
+                        wrong_count INTEGER NOT NULL DEFAULT 0,
+                        last_answered_at TEXT,
+                        PRIMARY KEY (user_id, word_id)
+                    );
+                    CREATE TABLE groups (
+                        id INTEGER PRIMARY KEY,
+                        telegram_chat_id INTEGER NOT NULL UNIQUE,
+                        title TEXT NOT NULL,
+                        created_by INTEGER,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE group_quizzes (
+                        id INTEGER PRIMARY KEY,
+                        group_id INTEGER NOT NULL,
+                        word_set_id INTEGER,
+                        created_by INTEGER,
+                        status TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        started_at TEXT,
+                        completed_at TEXT
+                    );
+                    CREATE TABLE group_quiz_answers (
+                        id INTEGER PRIMARY KEY,
+                        group_quiz_id INTEGER NOT NULL,
+                        user_id INTEGER NOT NULL,
+                        word_id INTEGER,
+                        answer TEXT NOT NULL,
+                        is_correct INTEGER NOT NULL,
+                        answered_at TEXT NOT NULL
+                    );
+                    CREATE TABLE level_announcements (
+                        id INTEGER PRIMARY KEY,
+                        user_id INTEGER NOT NULL,
+                        level INTEGER NOT NULL,
+                        message TEXT NOT NULL,
+                        announced_at TEXT NOT NULL
+                    );
+                    INSERT INTO users VALUES
+                        (101, 'student', 'Existing', 'User', 245, 8, 2, 3, 5,
+                         '2026-01-01 00:00:00', '2026-01-02 00:00:00');
+                    INSERT INTO word_sets VALUES
+                        (7, 'Existing set', 'Keep this set', 101, '2026-01-01 00:00:00');
+                    INSERT INTO words VALUES
+                        (11, 7, 'persist', 'зберігати', 'persist', 'зберігати',
+                         '2026-01-01 00:00:00');
+                    INSERT INTO user_word_stats VALUES
+                        (101, 11, 4, 1, '2026-01-02 00:00:00');
+                    INSERT INTO groups VALUES
+                        (3, -100123, 'Existing group', 101, '2026-01-01 00:00:00');
+                    INSERT INTO group_quizzes VALUES
+                        (5, 3, 7, 101, 'completed', '2026-01-01 00:00:00',
+                         '2026-01-01 01:00:00', '2026-01-01 02:00:00');
+                    INSERT INTO group_quiz_answers VALUES
+                        (9, 5, 101, 11, 'зберігати', 1, '2026-01-01 01:30:00');
+                    INSERT INTO level_announcements VALUES
+                        (13, 101, 2, 'Level up', '2026-01-02 00:00:00');
+                    """
+                )
+
+            with sqlite3.connect(source_path) as connection:
+                connection.execute(
+                    "CREATE TABLE users (telegram_id INTEGER PRIMARY KEY, first_name TEXT)"
+                )
+                connection.execute("INSERT INTO users VALUES (999, 'Wrong source')")
+
+            def snapshot(path: Path) -> dict[str, list[tuple[object, ...]]]:
+                with sqlite3.connect(path) as connection:
+                    return {
+                        "users": connection.execute(
+                            "SELECT telegram_id, username, first_name, total_xp, "
+                            "correct_answers, wrong_answers, current_streak, best_streak "
+                            "FROM users"
+                        ).fetchall(),
+                        "word_sets": connection.execute(
+                            "SELECT id, name, description, created_by FROM word_sets"
+                        ).fetchall(),
+                        "words": connection.execute(
+                            "SELECT id, set_id, english, ukrainian FROM words"
+                        ).fetchall(),
+                        "user_word_stats": connection.execute(
+                            "SELECT user_id, word_id, correct_count, wrong_count "
+                            "FROM user_word_stats"
+                        ).fetchall(),
+                        "groups": connection.execute(
+                            "SELECT id, telegram_chat_id, title, created_by FROM groups"
+                        ).fetchall(),
+                        "group_quizzes": connection.execute(
+                            "SELECT id, group_id, word_set_id, created_by, status "
+                            "FROM group_quizzes"
+                        ).fetchall(),
+                        "group_quiz_answers": connection.execute(
+                            "SELECT id, group_quiz_id, user_id, word_id, answer, is_correct "
+                            "FROM group_quiz_answers"
+                        ).fetchall(),
+                    }
+
+            before = snapshot(production_path)
+            source_before = source_path.read_bytes()
+            database = Database(str(production_path))
+            await database.connect()
+            await database.close()
+
+            self.assertEqual(snapshot(production_path), before)
+            self.assertEqual(source_path.read_bytes(), source_before)
+            with sqlite3.connect(production_path) as connection:
+                for table, column in (
+                    ("groups", "auto_quiz_enabled"),
+                    ("groups", "timezone"),
+                    ("group_quizzes", "message_id"),
+                    ("level_announcements", "group_id"),
+                ):
+                    columns = {
+                        row[1]
+                        for row in connection.execute(f"PRAGMA table_info({table})")
+                    }
+                    self.assertIn(column, columns)
 
     async def test_user_registration_and_word_set_import_persist(self) -> None:
         await self.database.upsert_user(

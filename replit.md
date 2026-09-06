@@ -33,7 +33,10 @@ An aiogram 3 Telegram bot that will host English-Ukrainian quizzes for a univers
 
 - The Telegram token is read only from the `BOT_TOKEN` environment variable.
 - The administrator ID is read only from the `ADMIN_ID` environment variable.
-- SQLite data lives in `data/quiz_bot.db` by default and is created automatically.
+- SQLite data lives in `data/quiz_bot.db` by default for local development. Production uses
+  only the explicit `DB_PATH` environment variable; Railway requires exactly
+  `/data/quiz_bot.db` and refuses to start without it. Existing databases are never copied,
+  reset, seeded, or replaced during initialization.
 - Handlers are organized with aiogram routers so quiz features can be added without
   putting all commands in the entrypoint.
 - Long polling is used for the starter project because it requires no public webhook URL.

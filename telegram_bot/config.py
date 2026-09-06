@@ -5,6 +5,12 @@ import os
 
 
 DEFAULT_DATABASE_PATH = "data/quiz_bot.db"
+RAILWAY_DATABASE_PATH = "/data/quiz_bot.db"
+RAILWAY_ENVIRONMENT_VARIABLES = (
+    "RAILWAY_ENVIRONMENT",
+    "RAILWAY_PROJECT_ID",
+    "RAILWAY_SERVICE_ID",
+)
 
 
 @dataclass(frozen=True)
@@ -36,12 +42,22 @@ class Settings:
         except ValueError as error:
             raise RuntimeError("ADMIN_ID must be a numeric Telegram user ID.") from error
 
+        database_path = os.getenv("DB_PATH")
+        is_railway = any(os.getenv(name) for name in RAILWAY_ENVIRONMENT_VARIABLES)
+        if is_railway:
+            if database_path is None:
+                raise RuntimeError(
+                    "DB_PATH must be set to /data/quiz_bot.db on Railway. "
+                    "The production database path is never inferred."
+                )
+            if database_path != RAILWAY_DATABASE_PATH:
+                raise RuntimeError(
+                    "DB_PATH must be /data/quiz_bot.db on Railway so the "
+                    "persistent volume is used."
+                )
+
         return cls(
             bot_token=bot_token,
             admin_id=admin_id,
-            database_path=(
-                os.getenv("DB_PATH")
-                or os.getenv("BOT_DATABASE_PATH")
-                or DEFAULT_DATABASE_PATH
-            ),
+            database_path=database_path or DEFAULT_DATABASE_PATH,
         )

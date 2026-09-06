@@ -16,6 +16,10 @@ venv/
 .cache/
 
 # Database
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
 data/*.db
 data/*.db-*
 *.sqlite
