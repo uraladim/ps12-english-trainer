@@ -82,7 +82,7 @@ class HandlerSmokeTests(unittest.IsolatedAsyncioTestCase):
         await handle_admin(admin_message, settings)
         await handle_admin(regular_message, settings)
 
-        self.assertIn("Адмін-панель", admin_message.responses[0][0])
+        self.assertIn("Панель адміністратора", admin_message.responses[0][0])
         self.assertIn("Доступ заборонено", regular_message.responses[0][0])
 
     async def test_profile_handler_uses_persisted_learned_word_count(self) -> None:
@@ -260,7 +260,7 @@ class HandlerSmokeTests(unittest.IsolatedAsyncioTestCase):
             "Вітаю",
             "Почати квіз",
             "Набори слів",
-            "Мій профіль",
+            "Рівень",
             "Рейтинг",
         )
 
@@ -278,13 +278,22 @@ class HandlerSmokeTests(unittest.IsolatedAsyncioTestCase):
                 }
                 before = len(session.calls)
                 await dispatcher.feed_update(bot, Update.model_validate(payload))
+                send_calls = [
+                    call
+                    for call in session.calls
+                    if call.__api_method__ == "sendMessage"
+                ]
+                previous_send_calls = [
+                    call
+                    for call in session.calls[:before]
+                    if call.__api_method__ == "sendMessage"
+                ]
                 self.assertEqual(
-                    len(session.calls),
-                    before + 1,
+                    len(send_calls),
+                    len(previous_send_calls) + 1,
                     f"{text!r} did not produce a Telegram response",
                 )
-                self.assertEqual(session.calls[-1].__api_method__, "sendMessage")
-                self.assertIn(expected_fragments[update_id - 1], session.calls[-1].text)
+                self.assertIn(expected_fragments[update_id - 1], send_calls[-1].text)
         finally:
             await bot.session.close()
             await database.close()

@@ -73,6 +73,53 @@ class Database:
 
             CREATE INDEX IF NOT EXISTS idx_words_set_id ON words(set_id);
             CREATE INDEX IF NOT EXISTS idx_word_sets_created_at ON word_sets(created_at);
+
+            CREATE TABLE IF NOT EXISTS groups (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                telegram_chat_id INTEGER NOT NULL UNIQUE,
+                title TEXT NOT NULL,
+                created_by INTEGER,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (created_by) REFERENCES users(telegram_id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS group_quizzes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id INTEGER NOT NULL,
+                word_set_id INTEGER,
+                created_by INTEGER,
+                status TEXT NOT NULL DEFAULT 'draft',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                started_at TEXT,
+                completed_at TEXT,
+                FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
+                FOREIGN KEY (word_set_id) REFERENCES word_sets(id) ON DELETE SET NULL,
+                FOREIGN KEY (created_by) REFERENCES users(telegram_id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS group_quiz_answers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_quiz_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                word_id INTEGER,
+                answer TEXT NOT NULL,
+                is_correct INTEGER NOT NULL CHECK (is_correct IN (0, 1)),
+                answered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (group_quiz_id, user_id, word_id),
+                FOREIGN KEY (group_quiz_id) REFERENCES group_quizzes(id) ON DELETE CASCADE,
+                FOREIGN KEY (user_id) REFERENCES users(telegram_id) ON DELETE CASCADE,
+                FOREIGN KEY (word_id) REFERENCES words(id) ON DELETE SET NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS level_announcements (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                level INTEGER NOT NULL,
+                message TEXT NOT NULL,
+                announced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE (user_id, level),
+                FOREIGN KEY (user_id) REFERENCES users(telegram_id) ON DELETE CASCADE
+            );
             """
         )
         await self.connection.commit()
@@ -426,3 +473,82 @@ class Database:
                 row = await cursor.fetchone()
             stats[key] = int(row[0])
         return stats
+
+    async def create_group(
+        self,
+        telegram_chat_id: int,
+        title: str,
+        created_by: int | None = None,
+    ) -> int:
+        """Create a future group-mode record without changing private quiz data."""
+        connection = self._connection()
+        async with connection.execute(
+            """
+            INSERT INTO groups (telegram_chat_id, title, created_by)
+            VALUES (?, ?, ?)
+            """,
+            (telegram_chat_id, title, created_by),
+        ) as cursor:
+            group_id = int(cursor.lastrowid)
+        await connection.commit()
+        return group_id
+
+    async def create_group_quiz(
+        self,
+        group_id: int,
+        word_set_id: int | None = None,
+        created_by: int | None = None,
+    ) -> int:
+        """Create a future group-quiz record without starting a group quiz."""
+        connection = self._connection()
+        async with connection.execute(
+            """
+            INSERT INTO group_quizzes (group_id, word_set_id, created_by)
+            VALUES (?, ?, ?)
+            """,
+            (group_id, word_set_id, created_by),
+        ) as cursor:
+            group_quiz_id = int(cursor.lastrowid)
+        await connection.commit()
+        return group_quiz_id
+
+    async def record_group_quiz_answer(
+        self,
+        group_quiz_id: int,
+        user_id: int,
+        word_id: int | None,
+        answer: str,
+        is_correct: bool,
+    ) -> int:
+        """Store a future group-quiz answer without awarding private-quiz XP."""
+        connection = self._connection()
+        async with connection.execute(
+            """
+            INSERT INTO group_quiz_answers
+                (group_quiz_id, user_id, word_id, answer, is_correct)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (group_quiz_id, user_id, word_id, answer, int(is_correct)),
+        ) as cursor:
+            answer_id = int(cursor.lastrowid)
+        await connection.commit()
+        return answer_id
+
+    async def create_level_announcement(
+        self,
+        user_id: int,
+        level: int,
+        message: str,
+    ) -> int:
+        """Store a future level-announcement record without sending it."""
+        connection = self._connection()
+        async with connection.execute(
+            """
+            INSERT INTO level_announcements (user_id, level, message)
+            VALUES (?, ?, ?)
+            """,
+            (user_id, level, message),
+        ) as cursor:
+            announcement_id = int(cursor.lastrowid)
+        await connection.commit()
+        return announcement_id

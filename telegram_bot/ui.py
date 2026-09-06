@@ -104,8 +104,9 @@ async def present_ui(
         except TelegramBadRequest as exc:
             logger.info("Replacement UI message could not be sent: %s", exc)
             return None
-        if sent is not None and key is not None:
-            _last_ui_messages[key] = int(sent.message_id)
+        message_id = getattr(sent, "message_id", None)
+        if message_id is not None and key is not None:
+            _last_ui_messages[key] = int(message_id)
         return sent
 
     active_bot = bot or getattr(target, "bot", None)
@@ -140,7 +141,8 @@ async def present_ui(
     except TelegramBadRequest as exc:
         logger.info("New UI message could not be sent: %s", exc)
         return None
-    if sent is not None and key is not None:
-        _last_ui_messages[key] = int(sent.message_id)
+    message_id = getattr(sent, "message_id", None)
+    if message_id is not None and key is not None:
+        _last_ui_messages[key] = int(message_id)
     await safe_delete_message(target)
     return sent

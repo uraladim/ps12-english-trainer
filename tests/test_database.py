@@ -172,3 +172,68 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         user = await self.database.get_user(1001)
         self.assertEqual(user["current_streak"], 0)
         self.assertEqual(user["best_streak"], 2)
+
+    async def test_group_mode_schema_and_helpers_are_isolated(self) -> None:
+        await self.database.upsert_user(1001, "tester", "Test", None)
+        set_id = await self.database.create_word_set(
+            "Test set",
+            "",
+            1001,
+            [("hello", "привіт", "hello", "привіт")],
+        )
+        word_id = int((await self.database.get_words(set_id, 1, 0))[0]["id"])
+
+        async with self.database.connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name"
+        ) as cursor:
+            table_names = {row[0] for row in await cursor.fetchall()}
+        self.assertTrue(
+            {
+                "groups",
+                "group_quizzes",
+                "group_quiz_answers",
+                "level_announcements",
+            }.issubset(table_names)
+        )
+
+        group_id = await self.database.create_group(-100123, "Test group", created_by=1001)
+        group_quiz_id = await self.database.create_group_quiz(
+            group_id,
+            word_set_id=set_id,
+            created_by=1001,
+        )
+        answer_id = await self.database.record_group_quiz_answer(
+            group_quiz_id,
+            1001,
+            word_id,
+            "привіт",
+            is_correct=True,
+        )
+        announcement_id = await self.database.create_level_announcement(
+            1001,
+            2,
+            "Level up",
+        )
+        self.assertGreater(group_id, 0)
+        self.assertGreater(group_quiz_id, 0)
+        self.assertGreater(answer_id, 0)
+        self.assertGreater(announcement_id, 0)
+
+        user = await self.database.get_user(1001)
+        self.assertEqual(user["total_xp"], 0)
+        self.assertEqual(user["correct_answers"], 0)
+        self.assertEqual(await self.database.count_learned_words(1001), 0)
+        self.assertEqual((await self.database.get_word_set(set_id))["word_count"], 1)
+
+        with TemporaryDirectory() as temporary_directory:
+            persistent = Database(str(Path(temporary_directory) / "group-mode.db"))
+            await persistent.connect()
+            persistent_group_id = await persistent.create_group(-100456, "Persistent group")
+            await persistent.close()
+            await persistent.connect()
+            async with persistent.connection.execute(
+                "SELECT COUNT(*) FROM groups"
+            ) as cursor:
+                self.assertEqual((await cursor.fetchone())[0], 1)
+            self.assertGreater(persistent_group_id, 0)
+            await persistent.close()
