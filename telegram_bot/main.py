@@ -12,6 +12,7 @@ from telegram_bot.database import Database
 from telegram_bot.handlers import (
     admin_router,
     common_router,
+    group_quiz_router,
     menu_router,
     quiz_router,
     sets_router,
@@ -33,6 +34,7 @@ def build_dispatcher(database: Database, settings: Settings) -> Dispatcher:
     dispatcher.include_router(start_router)
     dispatcher.include_router(common_router)
     dispatcher.include_router(admin_router)
+    dispatcher.include_router(group_quiz_router)
     # Global main-menu actions must win over active quiz text handlers.
     dispatcher.include_router(menu_router)
     dispatcher.include_router(sets_router)

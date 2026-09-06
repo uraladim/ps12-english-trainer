@@ -493,24 +493,54 @@ class Database:
         await connection.commit()
         return group_id
 
+    async def get_group_by_chat_id(self, telegram_chat_id: int) -> dict[str, Any] | None:
+        """Return the group-mode record for a Telegram group chat."""
+        async with self._connection().execute(
+            """
+            SELECT id, telegram_chat_id, title, created_by, created_at
+            FROM groups
+            WHERE telegram_chat_id = ?
+            """,
+            (telegram_chat_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return dict(row) if row else None
+
     async def create_group_quiz(
         self,
         group_id: int,
         word_set_id: int | None = None,
         created_by: int | None = None,
+        status: str = "draft",
     ) -> int:
         """Create a future group-quiz record without starting a group quiz."""
         connection = self._connection()
         async with connection.execute(
             """
-            INSERT INTO group_quizzes (group_id, word_set_id, created_by)
-            VALUES (?, ?, ?)
+            INSERT INTO group_quizzes (group_id, word_set_id, created_by, status)
+            VALUES (?, ?, ?, ?)
             """,
-            (group_id, word_set_id, created_by),
+            (group_id, word_set_id, created_by, status),
         ) as cursor:
             group_quiz_id = int(cursor.lastrowid)
         await connection.commit()
         return group_quiz_id
+
+    async def get_group_quiz(self, group_quiz_id: int) -> dict[str, Any] | None:
+        """Return a group quiz together with its Telegram chat id."""
+        async with self._connection().execute(
+            """
+            SELECT gq.id, gq.group_id, gq.word_set_id, gq.created_by,
+                   gq.status, gq.created_at, gq.started_at, gq.completed_at,
+                   g.telegram_chat_id
+            FROM group_quizzes AS gq
+            JOIN groups AS g ON g.id = gq.group_id
+            WHERE gq.id = ?
+            """,
+            (group_quiz_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return dict(row) if row else None
 
     async def record_group_quiz_answer(
         self,
@@ -519,18 +549,31 @@ class Database:
         word_id: int | None,
         answer: str,
         is_correct: bool,
-    ) -> int:
+    ) -> int | None:
         """Store a future group-quiz answer without awarding private-quiz XP."""
         connection = self._connection()
         async with connection.execute(
             """
             INSERT INTO group_quiz_answers
                 (group_quiz_id, user_id, word_id, answer, is_correct)
-            VALUES (?, ?, ?, ?, ?)
+            SELECT ?, ?, ?, ?, ?
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM group_quiz_answers
+                WHERE group_quiz_id = ? AND user_id = ?
+            )
             """,
-            (group_quiz_id, user_id, word_id, answer, int(is_correct)),
+            (
+                group_quiz_id,
+                user_id,
+                word_id,
+                answer,
+                int(is_correct),
+                group_quiz_id,
+                user_id,
+            ),
         ) as cursor:
-            answer_id = int(cursor.lastrowid)
+            answer_id = int(cursor.lastrowid) if cursor.rowcount else None
         await connection.commit()
         return answer_id
 
