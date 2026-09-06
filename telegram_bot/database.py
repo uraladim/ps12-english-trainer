@@ -113,13 +113,30 @@ class Database:
 
             CREATE TABLE IF NOT EXISTS level_announcements (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                group_id INTEGER,
                 user_id INTEGER NOT NULL,
                 level INTEGER NOT NULL,
                 message TEXT NOT NULL,
                 announced_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE (user_id, level),
+                UNIQUE (group_id, user_id, level),
+                FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE,
                 FOREIGN KEY (user_id) REFERENCES users(telegram_id) ON DELETE CASCADE
             );
+            """
+        )
+        async with self.connection.execute(
+            "PRAGMA table_info(level_announcements)"
+        ) as cursor:
+            columns = {str(row["name"]) for row in await cursor.fetchall()}
+        if "group_id" not in columns:
+            await self.connection.execute(
+                "ALTER TABLE level_announcements ADD COLUMN group_id INTEGER"
+            )
+        await self.connection.execute(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS
+                idx_level_announcements_group_user_level
+            ON level_announcements(group_id, user_id, level)
             """
         )
         await self.connection.commit()
@@ -368,6 +385,83 @@ class Database:
         await self._connection().commit()
         return cursor.rowcount > 0
 
+    async def _record_progress_in_transaction(
+        self,
+        connection: aiosqlite.Connection,
+        user_id: int,
+        word_id: int,
+        correct: bool,
+        xp: int | None = None,
+        preserve_streak: bool = False,
+    ) -> dict[str, int | bool]:
+        async with connection.execute(
+            """
+            SELECT total_xp, current_streak, best_streak
+            FROM users
+            WHERE telegram_id = ?
+            """,
+            (user_id,),
+        ) as cursor:
+            user = await cursor.fetchone()
+        if user is None:
+            raise ValueError(f"User {user_id} is not registered.")
+
+        current_xp = int(user["total_xp"])
+        xp_delta = int(xp if xp is not None else (10 if correct else -3))
+        next_xp = max(0, current_xp + xp_delta)
+        previous_level = level_for_xp(current_xp)
+        next_level = level_for_xp(next_xp)
+        current_streak = int(user["current_streak"])
+        best_streak = int(user["best_streak"])
+        next_streak = (
+            current_streak
+            if preserve_streak
+            else current_streak + 1 if correct else 0
+        )
+        next_best_streak = max(best_streak, next_streak)
+        correct_increment = 1 if correct else 0
+        wrong_increment = 0 if correct else 1
+
+        await connection.execute(
+            """
+            UPDATE users
+            SET total_xp = total_xp + ?,
+                correct_answers = correct_answers + ?,
+                wrong_answers = wrong_answers + ?,
+                current_streak = ?,
+                best_streak = ?,
+                updated_at = CURRENT_TIMESTAMP
+            WHERE telegram_id = ?
+            """,
+            (
+                next_xp - current_xp,
+                correct_increment,
+                wrong_increment,
+                next_streak,
+                next_best_streak,
+                user_id,
+            ),
+        )
+        await connection.execute(
+            """
+            INSERT INTO user_word_stats
+                (user_id, word_id, correct_count, wrong_count, last_answered_at)
+            VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            ON CONFLICT(user_id, word_id) DO UPDATE SET
+                correct_count = user_word_stats.correct_count + excluded.correct_count,
+                wrong_count = user_word_stats.wrong_count + excluded.wrong_count,
+                last_answered_at = CURRENT_TIMESTAMP
+            """,
+            (user_id, word_id, correct_increment, wrong_increment),
+        )
+        return {
+            "xp_awarded": xp_delta,
+            "xp_delta": xp_delta,
+            "total_xp": next_xp,
+            "level": next_level,
+            "level_up": next_level > previous_level,
+        }
+
     async def record_answer(
         self,
         user_id: int,
@@ -380,74 +474,65 @@ class Database:
         connection = self._connection()
         await connection.execute("BEGIN")
         try:
-            async with connection.execute(
-                """
-                SELECT total_xp, current_streak, best_streak
-                FROM users
-                WHERE telegram_id = ?
-                """,
-                (user_id,),
-            ) as cursor:
-                user = await cursor.fetchone()
-            if user is None:
-                raise ValueError(f"User {user_id} is not registered.")
-
-            current_xp = int(user["total_xp"])
-            xp_delta = int(xp if xp is not None else (10 if correct else -3))
-            next_xp = max(0, current_xp + xp_delta)
-            previous_level = level_for_xp(current_xp)
-            next_level = level_for_xp(next_xp)
-            current_streak = int(user["current_streak"])
-            best_streak = int(user["best_streak"])
-            next_streak = (
-                current_streak
-                if preserve_streak
-                else current_streak + 1 if correct else 0
-            )
-            next_best_streak = max(best_streak, next_streak)
-            correct_increment = 1 if correct else 0
-            wrong_increment = 0 if correct else 1
-
-            await connection.execute(
-                """
-                UPDATE users
-                SET total_xp = total_xp + ?,
-                    correct_answers = correct_answers + ?,
-                    wrong_answers = wrong_answers + ?,
-                    current_streak = ?,
-                    best_streak = ?,
-                    updated_at = CURRENT_TIMESTAMP
-                WHERE telegram_id = ?
-                """,
-                (
-                    next_xp - current_xp,
-                    correct_increment,
-                    wrong_increment,
-                    next_streak,
-                    next_best_streak,
-                    user_id,
-                ),
-            )
-            await connection.execute(
-                """
-                INSERT INTO user_word_stats
-                    (user_id, word_id, correct_count, wrong_count, last_answered_at)
-                VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
-                ON CONFLICT(user_id, word_id) DO UPDATE SET
-                    correct_count = user_word_stats.correct_count + excluded.correct_count,
-                    wrong_count = user_word_stats.wrong_count + excluded.wrong_count,
-                    last_answered_at = CURRENT_TIMESTAMP
-                """,
-                (user_id, word_id, correct_increment, wrong_increment),
+            progress = await self._record_progress_in_transaction(
+                connection,
+                user_id,
+                word_id,
+                correct,
+                xp,
+                preserve_streak,
             )
             await connection.commit()
-            return {
-                "xp_awarded": xp_delta,
-                "xp_delta": xp_delta,
-                "total_xp": next_xp,
-                "level": next_level,
-                "level_up": next_level > previous_level,
-            }
+            return progress
+        except Exception:
+            await connection.rollback()
+            raise
+
+    async def record_group_quiz_answer_with_progress(
+        self,
+        group_quiz_id: int,
+        user_id: int,
+        word_id: int,
+        answer: str,
+        correct: bool,
+    ) -> dict[str, int | bool] | None:
+        """Atomically record a first group answer and apply shared progression."""
+        connection = self._connection()
+        await connection.execute("BEGIN")
+        try:
+            async with connection.execute(
+                """
+                INSERT INTO group_quiz_answers
+                    (group_quiz_id, user_id, word_id, answer, is_correct)
+                SELECT ?, ?, ?, ?, ?
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM group_quiz_answers
+                    WHERE group_quiz_id = ? AND user_id = ?
+                )
+                """,
+                (
+                    group_quiz_id,
+                    user_id,
+                    word_id,
+                    answer,
+                    int(correct),
+                    group_quiz_id,
+                    user_id,
+                ),
+            ) as cursor:
+                if not cursor.rowcount:
+                    await connection.rollback()
+                    return None
+            progress = await self._record_progress_in_transaction(
+                connection,
+                user_id,
+                word_id,
+                correct,
+                10 if correct else -3,
+            )
+            await connection.commit()
+            return progress
         except Exception:
             await connection.rollback()
             raise
@@ -582,16 +667,22 @@ class Database:
         user_id: int,
         level: int,
         message: str,
-    ) -> int:
-        """Store a future level-announcement record without sending it."""
+        group_id: int | None = None,
+    ) -> int | None:
+        """Store one public level announcement per group/user/level."""
         connection = self._connection()
         async with connection.execute(
             """
-            INSERT INTO level_announcements (user_id, level, message)
-            VALUES (?, ?, ?)
+            INSERT INTO level_announcements (group_id, user_id, level, message)
+            SELECT ?, ?, ?, ?
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM level_announcements
+                WHERE group_id IS ? AND user_id = ? AND level = ?
+            )
             """,
-            (user_id, level, message),
+            (group_id, user_id, level, message, group_id, user_id, level),
         ) as cursor:
-            announcement_id = int(cursor.lastrowid)
+            announcement_id = int(cursor.lastrowid) if cursor.rowcount else None
         await connection.commit()
         return announcement_id

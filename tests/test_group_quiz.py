@@ -4,9 +4,12 @@ from types import SimpleNamespace
 from telegram_bot.config import Settings
 from telegram_bot.database import Database
 from telegram_bot.handlers.group_quiz import (
+    _DIRECTION_CODES,
+    _build_group_question,
     handle_group_quiz,
     handle_group_quiz_answer,
 )
+from telegram_bot.quiz import normalize_term
 
 
 class FakeGroupMessage:
@@ -26,7 +29,7 @@ class FakeGroupMessage:
 class FakeGroupCallback:
     def __init__(self, data: str, user_id: int, message: FakeGroupMessage) -> None:
         self.data = data
-        self.from_user = SimpleNamespace(id=user_id)
+        self.from_user = SimpleNamespace(id=user_id, full_name=f"User {user_id}")
         self.message = message
         self.responses: list[tuple[str, bool]] = []
 
@@ -82,31 +85,78 @@ class GroupQuizTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len({button.callback_data for button in buttons}), 4)
         self.assertEqual(len(group_message.responses), 1)
 
-        callback_data = buttons[0].callback_data
-        first_user = FakeGroupCallback(callback_data, 100, group_message)
-        await handle_group_quiz_answer(first_user, self.database)
-        self.assertTrue(first_user.responses[0][1])
-        self.assertTrue(
-            first_user.responses[0][0].startswith(("✅", "❌"))
+        _, _, quiz_id_raw, word_id_raw, direction, _ = buttons[0].callback_data.split(":")
+        quiz_id = int(quiz_id_raw)
+        word_id = int(word_id_raw)
+        word = await self.database.get_word(word_id)
+        words = await self.database.get_quiz_words()
+        question = _build_group_question(
+            word,
+            _DIRECTION_CODES[direction],
+            quiz_id,
+            words,
         )
-        self.assertEqual(len(group_message.responses), 1)
+        correct_index = next(
+            index
+            for index, option in enumerate(question.options or [])
+            if normalize_term(option) == normalize_term(question.correct_answer)
+        )
+        wrong_index = next(index for index in range(4) if index != correct_index)
+        correct_data = buttons[correct_index].callback_data
+        wrong_data = buttons[wrong_index].callback_data
 
-        duplicate = FakeGroupCallback(callback_data, 100, group_message)
+        await self.database.connection.execute(
+            "UPDATE users SET total_xp = 90 WHERE telegram_id = 100"
+        )
+        await self.database.connection.execute(
+            "UPDATE users SET total_xp = 10 WHERE telegram_id = 101"
+        )
+        await self.database.connection.commit()
+
+        first_user = FakeGroupCallback(correct_data, 100, group_message)
+        await handle_group_quiz_answer(first_user, self.database)
+        self.assertEqual(first_user.responses[0], (
+            "✅ Правильно! +10 XP\n"
+            "Рівень 2 · 100 XP · 🌱 Новачок",
+            True,
+        ))
+        self.assertEqual(len(group_message.responses), 2)
+        self.assertIn("досягнув 2 рівня", group_message.responses[1][0])
+
+        duplicate = FakeGroupCallback(correct_data, 100, group_message)
         await handle_group_quiz_answer(duplicate, self.database)
         self.assertEqual(duplicate.responses, [("Ти вже відповів на цей квіз.", True)])
+        self.assertEqual(len(group_message.responses), 2)
 
-        second_user = FakeGroupCallback(callback_data, 101, group_message)
+        second_user = FakeGroupCallback(wrong_data, 101, group_message)
         await handle_group_quiz_answer(second_user, self.database)
         self.assertTrue(second_user.responses[0][1])
-        self.assertEqual(len(group_message.responses), 1)
+        self.assertIn("−3 XP", second_user.responses[0][0])
+        self.assertIn("Рівень 1 · 7 XP", second_user.responses[0][0])
+        self.assertEqual(len(group_message.responses), 2)
 
         async with self.database.connection.execute(
             "SELECT COUNT(*) FROM group_quiz_answers"
         ) as cursor:
             self.assertEqual((await cursor.fetchone())[0], 2)
-        self.assertEqual((await self.database.get_user(100))["total_xp"], 0)
-        self.assertEqual((await self.database.get_user(101))["total_xp"], 0)
+        self.assertEqual((await self.database.get_user(100))["total_xp"], 100)
+        self.assertEqual((await self.database.get_user(101))["total_xp"], 7)
         async with self.database.connection.execute(
-            "SELECT COUNT(*) FROM user_word_stats"
+            """
+            SELECT user_id, correct_count, wrong_count
+            FROM user_word_stats
+            ORDER BY user_id
+            """
         ) as cursor:
-            self.assertEqual((await cursor.fetchone())[0], 0)
+            self.assertEqual(
+                [tuple(row) for row in await cursor.fetchall()],
+                [(100, 1, 0), (101, 0, 1)],
+            )
+        async with self.database.connection.execute(
+            """
+            SELECT group_id, user_id, level, COUNT(*)
+            FROM level_announcements
+            GROUP BY group_id, user_id, level
+            """
+        ) as cursor:
+            self.assertEqual([tuple(row) for row in await cursor.fetchall()], [(1, 100, 2, 1)])

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import random
 from html import escape
 from typing import Any
@@ -21,6 +22,7 @@ from telegram_bot.quiz import (
     build_question,
     normalize_term,
 )
+from telegram_bot.progress import rank_for_level
 
 router = Router(name=__name__)
 
@@ -30,6 +32,7 @@ _DIRECTION_CODES = {
     "e": ENGLISH_UKRAINIAN_CHOICE,
     "u": UKRAINIAN_ENGLISH_CHOICE,
 }
+_GROUP_PROGRESS_LOCK = asyncio.Lock()
 
 
 def _direction_code(mode: str) -> str:
@@ -191,21 +194,52 @@ async def handle_group_quiz_answer(
         return
 
     selected = question.options[option_index]
-    answer_id = await db.record_group_quiz_answer(
-        quiz_id,
-        callback.from_user.id,
-        word_id,
-        selected,
-        normalize_term(selected) == normalize_term(question.correct_answer),
-    )
-    if answer_id is None:
+    is_correct = normalize_term(selected) == normalize_term(question.correct_answer)
+    async with _GROUP_PROGRESS_LOCK:
+        progress = await db.record_group_quiz_answer_with_progress(
+            quiz_id,
+            callback.from_user.id,
+            word_id,
+            selected,
+            is_correct,
+        )
+    if progress is None:
         await callback.answer("Ти вже відповів на цей квіз.", show_alert=True)
         return
 
-    if normalize_term(selected) == normalize_term(question.correct_answer):
-        await callback.answer("✅ Правильно!", show_alert=True)
-    else:
-        await callback.answer(
-            f"❌ Неправильно. Правильна відповідь: {question.correct_answer}",
-            show_alert=True,
+    level = int(progress["level"])
+    total_xp = int(progress["total_xp"])
+    rank_icon, rank_name = rank_for_level(level)
+    xp_delta = int(progress["xp_delta"])
+    if is_correct:
+        feedback = (
+            f"✅ Правильно! +{xp_delta} XP\n"
+            f"Рівень {level} · {total_xp} XP · {rank_icon} {rank_name}"
         )
+    else:
+        feedback = (
+            f"❌ Неправильно. Правильна відповідь: {question.correct_answer}\n"
+            f"−{abs(xp_delta)} XP\n"
+            f"Рівень {level} · {total_xp} XP · {rank_icon} {rank_name}"
+        )
+    await callback.answer(feedback, show_alert=True)
+
+    if bool(progress["level_up"]):
+        display_name = escape(
+            getattr(callback.from_user, "full_name", None)
+            or getattr(callback.from_user, "username", None)
+            or str(callback.from_user.id)
+        )
+        announcement = (
+            f"🎉 {display_name} досягнув {level} рівня — "
+            f"{rank_icon} {escape(rank_name)}!\n"
+            "Вітаємо з новим рівнем 🚀"
+        )
+        announcement_id = await db.create_level_announcement(
+            callback.from_user.id,
+            level,
+            announcement,
+            group_id=int(quiz["group_id"]),
+        )
+        if announcement_id is not None:
+            await callback.message.answer(announcement)
