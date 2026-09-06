@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import aiosqlite
 
 from telegram_bot.progress import level_for_xp
+
+
+GROUP_QUIZ_LIFETIME_MINUTES = 30
 
 
 class Database:
@@ -157,7 +160,13 @@ class Database:
         )
         await self._ensure_columns(
             "group_quizzes",
-            {"message_id": "INTEGER"},
+            {
+                "message_id": "INTEGER",
+                "word_id": "INTEGER",
+                "mode": "TEXT",
+                "question_prompt": "TEXT",
+                "correct_answer": "TEXT",
+            },
         )
         async with self.connection.execute(
             "PRAGMA table_info(level_announcements)"
@@ -547,8 +556,44 @@ class Database:
     ) -> dict[str, int | bool] | None:
         """Atomically record a first group answer and apply shared progression."""
         connection = self._connection()
-        await connection.execute("BEGIN")
+        await connection.execute("BEGIN IMMEDIATE")
         try:
+            now_text = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            async with connection.execute(
+                """
+                SELECT status, started_at, created_at
+                FROM group_quizzes
+                WHERE id = ?
+                """,
+                (group_quiz_id,),
+            ) as quiz_cursor:
+                quiz = await quiz_cursor.fetchone()
+            if quiz is None or str(quiz["status"]) != "active":
+                await connection.rollback()
+                return None
+            async with connection.execute(
+                """
+                SELECT datetime(COALESCE(?, ?), ?) <= datetime(?) AS expired
+                """,
+                (
+                    quiz["started_at"],
+                    quiz["created_at"],
+                    f"+{GROUP_QUIZ_LIFETIME_MINUTES} minutes",
+                    now_text,
+                ),
+            ) as expiry_cursor:
+                expiry_row = await expiry_cursor.fetchone()
+            if expiry_row is not None and int(expiry_row["expired"]):
+                await connection.execute(
+                    """
+                    UPDATE group_quizzes
+                    SET status = 'completed', completed_at = ?
+                    WHERE id = ? AND status = 'active'
+                    """,
+                    (now_text, group_quiz_id),
+                )
+                await connection.commit()
+                return None
             async with connection.execute(
                 """
                 INSERT INTO group_quiz_answers
@@ -726,16 +771,41 @@ class Database:
         )
         await self._connection().commit()
 
+    async def set_group_quiz_content(
+        self,
+        group_quiz_id: int,
+        *,
+        word_id: int,
+        mode: str,
+        question_prompt: str,
+        correct_answer: str,
+    ) -> None:
+        """Persist the question needed to finalize a quiz after a restart."""
+        await self._connection().execute(
+            """
+            UPDATE group_quizzes
+            SET word_id = ?, mode = ?, question_prompt = ?, correct_answer = ?
+            WHERE id = ?
+            """,
+            (word_id, mode, question_prompt, correct_answer, group_quiz_id),
+        )
+        await self._connection().commit()
+
     async def get_group_quiz(self, group_quiz_id: int) -> dict[str, Any] | None:
         """Return a group quiz together with its Telegram chat id."""
         async with self._connection().execute(
             """
             SELECT gq.id, gq.group_id, gq.word_set_id, gq.created_by,
                    gq.status, gq.created_at, gq.started_at, gq.completed_at,
-                   gq.message_id, g.telegram_chat_id
+                   gq.message_id, gq.word_id, gq.mode, gq.question_prompt,
+                   gq.correct_answer, g.telegram_chat_id,
+                   COUNT(gqa.id) AS answered_count,
+                   COALESCE(SUM(gqa.is_correct), 0) AS correct_count
             FROM group_quizzes AS gq
             JOIN groups AS g ON g.id = gq.group_id
+            LEFT JOIN group_quiz_answers AS gqa ON gqa.group_quiz_id = gq.id
             WHERE gq.id = ?
+            GROUP BY gq.id
             """,
             (group_quiz_id,),
         ) as cursor:
@@ -813,42 +883,59 @@ class Database:
     async def close_expired_group_quizzes(
         self,
         now: datetime | None = None,
+        quiz_id: int | None = None,
     ) -> list[dict[str, Any]]:
-        """Close active quizzes older than two hours and return neutral stats."""
+        """Finalize expired active quizzes and return their persisted results."""
         current = now or datetime.now(timezone.utc)
-        cutoff = current - timedelta(hours=2)
-        cutoff_text = cutoff.strftime("%Y-%m-%d %H:%M:%S")
+        if current.tzinfo is None:
+            current = current.replace(tzinfo=timezone.utc)
+        current_text = current.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
         connection = self._connection()
-        async with connection.execute(
+        await connection.execute("BEGIN IMMEDIATE")
+        try:
+            query = """
+                SELECT gq.id, gq.group_id, gq.message_id, g.telegram_chat_id,
+                       gq.question_prompt, gq.correct_answer,
+                       COUNT(gqa.id) AS answered_count,
+                       COALESCE(SUM(gqa.is_correct), 0) AS correct_count
+                FROM group_quizzes AS gq
+                JOIN groups AS g ON g.id = gq.group_id
+                LEFT JOIN group_quiz_answers AS gqa ON gqa.group_quiz_id = gq.id
+                WHERE gq.status = 'active'
+                  AND datetime(
+                        COALESCE(gq.started_at, gq.created_at),
+                        ?
+                      ) <= datetime(?)
             """
-            SELECT gq.id, gq.group_id, gq.message_id, g.telegram_chat_id,
-                   COUNT(gqa.id) AS answered_count,
-                   COALESCE(SUM(gqa.is_correct), 0) AS correct_count
-            FROM group_quizzes AS gq
-            JOIN groups AS g ON g.id = gq.group_id
-            LEFT JOIN group_quiz_answers AS gqa ON gqa.group_quiz_id = gq.id
-            WHERE gq.status = 'active'
-              AND datetime(COALESCE(gq.started_at, gq.created_at)) <= datetime(?)
-            GROUP BY gq.id
-            """,
-            (cutoff_text,),
-        ) as cursor:
-            rows = [dict(row) for row in await cursor.fetchall()]
-        if not rows:
-            return []
-        await connection.executemany(
-            """
-            UPDATE group_quizzes
-            SET status = 'completed', completed_at = CURRENT_TIMESTAMP
-            WHERE id = ? AND status = 'active'
-            """,
-            [(int(row["id"]),) for row in rows],
-        )
-        await connection.commit()
+            parameters: list[object] = [
+                f"+{GROUP_QUIZ_LIFETIME_MINUTES} minutes",
+                current_text,
+            ]
+            if quiz_id is not None:
+                query += " AND gq.id = ?"
+                parameters.append(quiz_id)
+            query += " GROUP BY gq.id"
+            async with connection.execute(query, parameters) as cursor:
+                rows = [dict(row) for row in await cursor.fetchall()]
+            if not rows:
+                await connection.commit()
+                return []
+            await connection.executemany(
+                """
+                UPDATE group_quizzes
+                SET status = 'completed', completed_at = ?
+                WHERE id = ? AND status = 'active'
+                """,
+                [(current_text, int(row["id"])) for row in rows],
+            )
+            await connection.commit()
+        except Exception:
+            await connection.rollback()
+            raise
         for row in rows:
             answered = int(row["answered_count"])
             correct = int(row["correct_count"])
-            row["accuracy"] = round(correct * 100 / answered, 1) if answered else 0.0
+            row["accuracy"] = round(correct * 100 / answered) if answered else None
         return rows
 
     async def record_group_quiz_answer(

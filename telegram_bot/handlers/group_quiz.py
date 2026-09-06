@@ -22,7 +22,13 @@ from telegram_bot.quiz import (
     build_question,
     normalize_term,
 )
-from telegram_bot.progress import rank_for_level
+from telegram_bot.progress import (
+    MAX_LEVEL,
+    level_for_xp,
+    level_progress_label,
+    rank_for_level,
+    threshold_for_level,
+)
 
 router = Router(name=__name__)
 
@@ -82,11 +88,51 @@ def _group_quiz_keyboard(
     return builder.as_markup()
 
 
-def _question_text(quiz_id: int, question: QuizQuestion) -> str:
+def _question_text(
+    quiz_id: int,
+    question: QuizQuestion,
+    answered_count: int = 0,
+) -> str:
     return (
         f"🎯 <b>Груповий квіз #{quiz_id}</b>\n\n"
         f"{escape(question.prompt)}\n\n"
-        "Оберіть правильний варіант:"
+        "Оберіть правильний варіант:\n"
+        f"👥 Відповіли: {answered_count}"
+    )
+
+
+def _final_group_quiz_text(quiz: dict[str, Any]) -> str:
+    answered = int(quiz.get("answered_count", 0))
+    correct = int(quiz.get("correct_count", 0))
+    wrong = max(0, answered - correct)
+    accuracy = "—" if answered == 0 else f"{round(correct * 100 / answered):.0f}%"
+    prompt = escape(str(quiz.get("question_prompt") or "Питання недоступне"))
+    correct_answer = escape(str(quiz.get("correct_answer") or "—"))
+    return (
+        "🏁 <b>Квіз завершено</b>\n\n"
+        f"{prompt}\n"
+        f"👥 Відповіли: {answered}\n"
+        f"✅ Правильно: {correct}\n"
+        f"❌ Неправильно: {wrong}\n"
+        f"🎯 Точність: {accuracy}\n"
+        f"💡 Правильна відповідь: {correct_answer}"
+    )
+
+
+def _private_progress_text(total_xp: int) -> str:
+    level = level_for_xp(total_xp)
+    rank_icon, rank_name = rank_for_level(level)
+    if level >= MAX_LEVEL:
+        progress_line = f"{rank_icon} Рівень {level} · {total_xp} XP"
+        return "\n".join(
+            (progress_line, level_progress_label(total_xp), f"{rank_icon} {rank_name}")
+        )
+    next_threshold = threshold_for_level(level + 1)
+    return "\n".join(
+        (
+            f"{rank_icon} Рівень {level} · {total_xp}/{next_threshold} XP",
+            f"{rank_icon} {rank_name}",
+        )
     )
 
 
@@ -137,6 +183,13 @@ async def publish_group_quiz(
         status="active",
     )
     question = _build_group_question(word, mode, quiz_id, words)
+    await db.set_group_quiz_content(
+        quiz_id,
+        word_id=question.word_id,
+        mode=question.mode,
+        question_prompt=question.prompt,
+        correct_answer=question.correct_answer,
+    )
     sent = await send_message(
         _question_text(quiz_id, question),
         reply_markup=_group_quiz_keyboard(
@@ -278,10 +331,16 @@ async def handle_group_quiz_answer(
     quiz = await db.get_group_quiz(quiz_id)
     if (
         quiz is None
-        or quiz["status"] != "active"
         or int(quiz["telegram_chat_id"]) != callback.message.chat.id
     ):
         await callback.answer("Цей квіз більше недоступний.", show_alert=True)
+        return
+    if quiz["status"] != "active":
+        await callback.message.edit_text(
+            _final_group_quiz_text(quiz),
+            reply_markup=None,
+        )
+        await callback.answer("⏰ Цей квіз уже завершено.", show_alert=True)
         return
 
     words = await db.get_quiz_words()
@@ -305,23 +364,40 @@ async def handle_group_quiz_answer(
             is_correct,
         )
     if progress is None:
-        await callback.answer("Ти вже відповів на цей квіз.", show_alert=True)
+        latest_quiz = await db.get_group_quiz(quiz_id)
+        if latest_quiz is not None and latest_quiz["status"] != "active":
+            await callback.message.edit_text(
+                _final_group_quiz_text(latest_quiz),
+                reply_markup=None,
+            )
+            await callback.answer("⏰ Цей квіз уже завершено.", show_alert=True)
+        else:
+            await callback.answer("Ти вже відповів на цей квіз.", show_alert=True)
         return
+
+    updated_quiz = await db.get_group_quiz(quiz_id)
+    answered_count = int(updated_quiz["answered_count"]) if updated_quiz else 0
+    await callback.message.edit_text(
+        _question_text(quiz_id, question, answered_count),
+        reply_markup=callback.message.reply_markup,
+    )
 
     level = int(progress["level"])
     total_xp = int(progress["total_xp"])
     rank_icon, rank_name = rank_for_level(level)
     xp_delta = int(progress["xp_delta"])
+    progress_text = _private_progress_text(total_xp)
     if is_correct:
         feedback = (
             f"✅ Правильно! +{xp_delta} XP\n"
-            f"Рівень {level} · {total_xp} XP · {rank_icon} {rank_name}"
+            f"{progress_text}"
         )
     else:
         feedback = (
-            f"❌ Неправильно. Правильна відповідь: {question.correct_answer}\n"
+            f"❌ Неправильно\n"
+            f"Правильна відповідь: {question.correct_answer}\n"
             f"−{abs(xp_delta)} XP\n"
-            f"Рівень {level} · {total_xp} XP · {rank_icon} {rank_name}"
+            f"{progress_text}"
         )
     await callback.answer(feedback, show_alert=True)
 

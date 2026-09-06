@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 from types import SimpleNamespace
 
@@ -21,9 +22,16 @@ class FakeGroupMessage:
             title="English Study",
         )
         self.responses: list[tuple[str, object | None]] = []
+        self.reply_markup: object | None = None
+        self.edits: list[tuple[str, object | None]] = []
 
     async def answer(self, text: str, reply_markup: object | None = None) -> None:
         self.responses.append((text, reply_markup))
+        self.reply_markup = reply_markup
+
+    async def edit_text(self, text: str, reply_markup: object | None = None) -> None:
+        self.edits.append((text, reply_markup))
+        self.reply_markup = reply_markup
 
 
 class FakeGroupCallback:
@@ -117,9 +125,12 @@ class GroupQuizTests(unittest.IsolatedAsyncioTestCase):
         await handle_group_quiz_answer(first_user, self.database)
         self.assertEqual(first_user.responses[0], (
             "✅ Правильно! +10 XP\n"
-            "Рівень 2 · 100 XP · 🌱 Новачок",
+            "🌱 Рівень 2 · 100/250 XP\n"
+            "🌱 Новачок",
             True,
         ))
+        self.assertIn("👥 Відповіли: 1", group_message.edits[-1][0])
+        self.assertIsNotNone(group_message.edits[-1][1])
         self.assertEqual(len(group_message.responses), 2)
         self.assertIn("досягнув 2 рівня", group_message.responses[1][0])
 
@@ -132,7 +143,8 @@ class GroupQuizTests(unittest.IsolatedAsyncioTestCase):
         await handle_group_quiz_answer(second_user, self.database)
         self.assertTrue(second_user.responses[0][1])
         self.assertIn("−3 XP", second_user.responses[0][0])
-        self.assertIn("Рівень 1 · 7 XP", second_user.responses[0][0])
+        self.assertIn("🌱 Рівень 1 · 7/100 XP", second_user.responses[0][0])
+        self.assertIn("👥 Відповіли: 2", group_message.edits[-1][0])
         self.assertEqual(len(group_message.responses), 2)
 
         async with self.database.connection.execute(
@@ -182,9 +194,61 @@ class GroupQuizTests(unittest.IsolatedAsyncioTestCase):
 
         callback = FakeGroupCallback(buttons[0].callback_data, 100, group_message)
         await handle_group_quiz_answer(callback, self.database)
-        self.assertEqual(callback.responses, [("Цей квіз більше недоступний.", True)])
+        self.assertEqual(callback.responses, [("⏰ Цей квіз уже завершено.", True)])
+        self.assertEqual(group_message.edits[-1][1], None)
         self.assertEqual((await self.database.get_user(100))["total_xp"], 0)
         async with self.database.connection.execute(
             "SELECT COUNT(*) FROM group_quiz_answers"
         ) as cursor:
             self.assertEqual((await cursor.fetchone())[0], 0)
+
+    async def test_concurrent_duplicate_callbacks_count_once_and_award_xp_once(self) -> None:
+        group_message = FakeGroupMessage(42)
+        await handle_group_quiz(group_message, self.settings, self.database)
+        buttons = [
+            button
+            for row in group_message.responses[0][1].inline_keyboard
+            for button in row
+        ]
+        callback_data = buttons[0].callback_data
+
+        callbacks = [
+            FakeGroupCallback(callback_data, 100, group_message),
+            FakeGroupCallback(callback_data, 100, group_message),
+        ]
+        await asyncio.gather(
+            *(handle_group_quiz_answer(callback, self.database) for callback in callbacks)
+        )
+
+        async with self.database.connection.execute(
+            "SELECT COUNT(*) FROM group_quiz_answers"
+        ) as cursor:
+            self.assertEqual((await cursor.fetchone())[0], 1)
+        self.assertEqual((await self.database.get_user(100))["total_xp"], 10)
+        self.assertEqual(len(group_message.edits), 1)
+        self.assertIn("👥 Відповіли: 1", group_message.edits[0][0])
+        self.assertIsNotNone(group_message.edits[0][1])
+        self.assertEqual(
+            sum("Ти вже відповів на цей квіз." in response[0] for callback in callbacks for response in callback.responses),
+            1,
+        )
+
+    async def test_private_popup_uses_shared_max_level_progress(self) -> None:
+        group_message = FakeGroupMessage(42)
+        await handle_group_quiz(group_message, self.settings, self.database)
+        buttons = [
+            button
+            for row in group_message.responses[0][1].inline_keyboard
+            for button in row
+        ]
+        await self.database.connection.execute(
+            "UPDATE users SET total_xp = 104995 WHERE telegram_id = 100"
+        )
+        await self.database.connection.commit()
+
+        popup = FakeGroupCallback(buttons[0].callback_data, 100, group_message)
+        await handle_group_quiz_answer(popup, self.database)
+        popup_text = popup.responses[0][0]
+        self.assertIn("🏆 Рівень 50 · 105005 XP", popup_text)
+        self.assertIn("🏆 Максимальний рівень!", popup_text)
+        self.assertIn("🏆 Легенда", popup_text)

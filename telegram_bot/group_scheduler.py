@@ -13,7 +13,10 @@ from aiogram import Bot
 from aiogram.exceptions import TelegramBadRequest
 
 from telegram_bot.database import Database
-from telegram_bot.handlers.group_quiz import publish_group_quiz
+from telegram_bot.handlers.group_quiz import (
+    _final_group_quiz_text,
+    publish_group_quiz,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -60,14 +63,15 @@ class GroupQuizScheduler:
             if message_id is None:
                 continue
             try:
-                await self.bot.edit_message_reply_markup(
+                await self.bot.edit_message_text(
                     chat_id=int(quiz["telegram_chat_id"]),
                     message_id=int(message_id),
+                    text=_final_group_quiz_text(quiz),
                     reply_markup=None,
                 )
             except TelegramBadRequest:
                 logger.info(
-                    "Could not remove buttons from expired group quiz %s",
+                    "Could not finalize expired group quiz %s",
                     quiz["id"],
                 )
         return len(expired)

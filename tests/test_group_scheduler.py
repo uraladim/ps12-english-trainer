@@ -37,7 +37,7 @@ class FakeSchedulerBot:
         self.sent.append(kwargs)
         return SimpleNamespace(message_id=len(self.sent) + 100)
 
-    async def edit_message_reply_markup(self, **kwargs):
+    async def edit_message_text(self, **kwargs):
         self.edits.append(kwargs)
 
 
@@ -46,6 +46,8 @@ class GroupSchedulerTests(unittest.IsolatedAsyncioTestCase):
         self.database = Database(":memory:")
         await self.database.connect()
         await self.database.upsert_user(42, "admin", "Admin", None)
+        await self.database.upsert_user(100, "first", "First", None)
+        await self.database.upsert_user(101, "second", "Second", None)
         await self.database.create_word_set(
             "Group words",
             "",
@@ -142,6 +144,14 @@ class GroupSchedulerTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.database.connection.commit()
 
+        before_expiry = datetime(2026, 9, 6, 3, 29, tzinfo=timezone.utc)
+        self.assertEqual(await scheduler.tick(before_expiry), 0)
+        self.assertEqual(
+            (await self.database.get_group_quiz(quiz_id))["status"],
+            "active",
+        )
+        self.assertEqual(bot.edits, [])
+
         now = datetime(2026, 9, 6, 6, 0, tzinfo=timezone.utc)
         self.assertEqual(await scheduler.tick(now), 0)
         self.assertEqual(
@@ -150,8 +160,122 @@ class GroupSchedulerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             bot.edits,
-            [{"chat_id": -100123, "message_id": 77, "reply_markup": None}],
+            [
+                {
+                    "chat_id": -100123,
+                    "message_id": 77,
+                    "text": "🏁 <b>Квіз завершено</b>\n\n"
+                    "Питання недоступне\n"
+                    "👥 Відповіли: 0\n"
+                    "✅ Правильно: 0\n"
+                    "❌ Неправильно: 0\n"
+                    "🎯 Точність: —\n"
+                    "💡 Правильна відповідь: —",
+                    "reply_markup": None,
+                }
+            ],
         )
+
+    async def test_final_summary_has_counts_accuracy_and_is_idempotent_after_restart(self) -> None:
+        bot = FakeSchedulerBot()
+        quiz_id = await self.database.create_group_quiz(
+            self.group_id,
+            word_set_id=1,
+            created_by=42,
+            status="active",
+        )
+        await self.database.set_group_quiz_content(
+            quiz_id,
+            word_id=int((await self.database.get_quiz_words())[0]["id"]),
+            mode="english_to_ukrainian",
+            question_prompt="pigeon",
+            correct_answer="голуб",
+        )
+        await self.database.set_group_quiz_message(quiz_id, 88)
+        word_id = int((await self.database.get_quiz_words())[0]["id"])
+        await self.database.record_group_quiz_answer(
+            quiz_id, 100, word_id, "голуб", True
+        )
+        await self.database.record_group_quiz_answer(
+            quiz_id, 101, word_id, "чайка", False
+        )
+        await self.database.connection.execute(
+            """
+            UPDATE group_quizzes
+            SET started_at = ?
+            WHERE id = ?
+            """,
+            ("2026-09-06 03:00:00", quiz_id),
+        )
+        await self.database.connection.commit()
+        xp_before = [
+            (await self.database.get_user(user_id))["total_xp"]
+            for user_id in (100, 101)
+        ]
+
+        first_scheduler = GroupQuizScheduler(self.database, bot)
+        self.assertEqual(
+            await first_scheduler.tick(datetime(2026, 9, 6, 3, 30, tzinfo=timezone.utc)),
+            0,
+        )
+        self.assertEqual(
+            (await self.database.get_group_quiz(quiz_id))["status"],
+            "completed",
+        )
+        self.assertEqual(
+            [(await self.database.get_user(user_id))["total_xp"] for user_id in (100, 101)],
+            xp_before,
+        )
+        final_text = bot.edits[0]["text"]
+        self.assertIn("🏁 <b>Квіз завершено</b>", final_text)
+        self.assertIn("pigeon", final_text)
+        self.assertIn("👥 Відповіли: 2", final_text)
+        self.assertIn("✅ Правильно: 1", final_text)
+        self.assertIn("❌ Неправильно: 1", final_text)
+        self.assertIn("🎯 Точність: 50%", final_text)
+        self.assertIn("💡 Правильна відповідь: голуб", final_text)
+        self.assertIsNone(bot.edits[0]["reply_markup"])
+
+        second_scheduler = GroupQuizScheduler(self.database, bot)
+        self.assertEqual(
+            await second_scheduler.tick(datetime(2026, 9, 6, 4, 0, tzinfo=timezone.utc)),
+            0,
+        )
+        self.assertEqual(len(bot.edits), 1)
+
+    async def test_automatic_quiz_uses_same_active_lifecycle(self) -> None:
+        await self.database.set_group_auto_quiz_enabled(self.group_id, True)
+        bot = FakeSchedulerBot()
+        scheduler = GroupQuizScheduler(self.database, bot)
+        await self.database.connection.execute(
+            """
+            UPDATE groups
+            SET min_quizzes_per_day = 1, max_quizzes_per_day = 1
+            WHERE id = ?
+            """,
+            (self.group_id,),
+        )
+        await self.database.connection.commit()
+        await self.database.connection.execute(
+            """
+            INSERT INTO group_quiz_schedules
+                (group_id, schedule_date, planned_times, target_count)
+            VALUES (?, ?, ?, ?)
+            """,
+            (self.group_id, "2026-09-06", json.dumps(["09:00"]), 1),
+        )
+        await self.database.connection.commit()
+
+        self.assertEqual(
+            await scheduler.tick(datetime(2026, 9, 6, 6, 30, tzinfo=timezone.utc)),
+            1,
+        )
+        self.assertEqual(len(bot.sent), 1)
+        self.assertIn("👥 Відповіли: 0", bot.sent[0]["text"])
+        async with self.database.connection.execute(
+            "SELECT COUNT(*) FROM group_quizzes WHERE status = 'active'"
+        ) as cursor:
+            self.assertEqual((await cursor.fetchone())[0], 1)
 
     def test_daily_times_stay_inside_window(self) -> None:
         times = generate_daily_times(3, 5, 9, 21)
